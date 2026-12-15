@@ -1,0 +1,281 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+test('authorized ledger workflow, exact amounts and persistence', { timeout: 15000 }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'checkbot-test-'));
+  let server;
+  let base;
+  async function stop() {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, 'exit');
+      server.kill();
+      await exited;
+    }
+  }
+  async function start() {
+    server = spawn(process.execPath, ['server.mjs'], {
+      env: {
+        ...process.env, HOST: '127.0.0.1', PORT: '0',
+        CHECKBOT_DB: join(folder, 'test.sqlite'), CHECKBOT_ADMIN_USER: 'admin',
+        CHECKBOT_ADMIN_PASSWORD: 'test-password-123', CHECKBOT_SECURE_COOKIE: '0',
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const port = await Promise.race([
+      once(server.stdout, 'data').then(([output]) => String(output).match(/127\.0\.0\.1:(\d+)/)?.[1]),
+      once(server, 'exit').then(([code]) => { throw new Error('Server exited with code ' + code); }),
+    ]);
+    assert.ok(port);
+    base = 'http://127.0.0.1:' + port;
+  }
+  async function request(path, { data, cookie, status = 200, method = data === undefined ? 'GET' : 'POST' } = {}) {
+    const headers = {};
+    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    if (cookie) headers.Cookie = cookie;
+    const response = await fetch(base + path, { method,
+      headers, body: JSON.stringify(data) });
+    assert.equal(response.status, status);
+    return {
+      body: await response.json(),
+      cookie: response.headers.get('set-cookie')?.split(';')[0],
+    };
+  }
+  try {
+    await start();
+    assert.match(await (await fetch(base)).text(), /<html lang="fa" dir="rtl">/);
+    await request('/api/transfers', { status: 401 });
+    await request('/api/contacts', { status: 401 });
+    await request('/api/chat/unread', { status: 401 });
+    await request('/api/backup/import', { status: 401, data: {} });
+    const admin = await request('/api/login', { data: { username: 'admin', password: 'test-password-123' } });
+    await request('/api/activity', { cookie: admin.cookie, status: 404 });
+    const credentials = { username: 'ledger.user', password: 'test-password-456' };
+    const account = { ...credentials, name: 'حسابدار نمونه', role: 'admin' };
+    await request('/api/users', { cookie: admin.cookie, data: account, status: 201 });
+    await request('/api/users', { cookie: admin.cookie, data: account, status: 409 });
+    const accountant = await request('/api/login', { data: credentials });
+    assert.equal(accountant.body.role, 'accountant');
+    const cookie = accountant.cookie;
+    const message = { message: 'پیام آزمایشی مدیر', clientId: '82f26840-63aa-4c23-88ab-c73072fbb161' };
+    const sent = await request('/api/chat/messages', { cookie: admin.cookie, data: message, status: 201 });
+    const retry = await request('/api/chat/messages', { cookie: admin.cookie, data: message, status: 201 });
+    assert.equal(retry.body.id, sent.body.id);
+    assert.equal((await request('/api/chat/unread', { cookie })).body.unread, 1);
+    assert.equal((await request('/api/chat/unread', { cookie: admin.cookie })).body.unread, 0);
+    const { body: chatPage } = await request('/api/chat', { cookie });
+    assert.equal(chatPage.messages[0].message, message.message);
+    assert.equal(chatPage.messages[0].author, 'مدیر سامانه');
+    await request('/api/chat/read', { cookie, data: { through: sent.body.id } });
+    assert.equal((await request('/api/chat/unread', { cookie })).body.unread, 0);
+    const { body: reply } = await request('/api/chat/messages', { cookie, status: 201, data: {
+      message: 'پاسخ آزمایشی حسابدار',
+      clientId: '82f26840-63aa-4c23-88ab-c73072fbb162',
+    } });
+    assert.equal((await request('/api/chat/unread', { cookie: admin.cookie })).body.unread, 1);
+    await request('/api/chat/read', { cookie: admin.cookie, data: { through: reply.id } });
+    await request('/api/chat/read', { cookie: admin.cookie, data: { through: sent.body.id } });
+    assert.equal((await request('/api/chat/unread', { cookie: admin.cookie })).body.unread, 0);
+    await request('/api/users', { cookie, status: 403 });
+    await request('/api/users', { cookie, data: account, status: 403 });
+    const { body: contact } = await request('/api/contacts', {
+      cookie, data: { name: 'علی کریمی' }, status: 201,
+    });
+    await request('/api/contacts', { cookie, data: { name: 'علي كريمي' }, status: 409 });
+    const contactPath = '/api/contacts/' + contact.id;
+    await request(contactPath, { cookie, method: 'PATCH', data: { name: 'علی ایرانی' } });
+    const { body: contacts } = await request('/api/contacts', { cookie: admin.cookie });
+    assert.deepEqual(contacts, [{ id: contact.id, name: 'علی ایرانی' }]);
+    const transfer = { amount: '۸۲۴', sender: 'طرف اول نمونه', recipient: 'طرف دوم نمونه' };
+    await request('/api/transfers', { cookie, data: { ...transfer, sender: '' }, status: 400 });
+    for (const amount of ['۸٫۲', '۸۲الف', '4,000']) {
+      await request('/api/transfers', { cookie, data: { ...transfer, amount }, status: 400 });
+    }
+    const { body: { id } } = await request('/api/transfers', { cookie, data: transfer, status: 201 });
+    const { body: autoContacts } = await request('/api/contacts', { cookie });
+    assert.deepEqual(autoContacts.map(item => item.name), ['علی ایرانی', transfer.sender, transfer.recipient]);
+    const transferPath = '/api/transfers/' + id;
+    const receipts = '/api/transfers/' + id + '/receipts';
+    await request(receipts, { cookie, data: { amount: '۰' }, status: 400 });
+    await request(receipts, { cookie, data: { amount: '۵٫۲' }, status: 400 });
+    await request(receipts, { cookie, data: { amount: '۴۹۹', note: 'فیش اول', trackingCode: '00042' }, status: 201 });
+    for (const amount of ['٣٠٠', '25']) await request(receipts, { cookie, data: { amount }, status: 201 });
+    await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: 'شرح ویرایش‌شده' } });
+    const adminTransferData = {
+      ...transfer, recipient: 'گیرنده دوم', amount: '۴۰۰۰',
+    };
+    const { body: adminTransfer } = await request('/api/transfers', { cookie: admin.cookie, data: adminTransferData, status: 201 });
+    await request('/api/transfers/' + adminTransfer.id, {
+      cookie, method: 'PATCH', data: { ...adminTransferData, description: 'ویرایش توسط حسابدار' },
+    });
+    const { body: removable } = await request('/api/transfers', { cookie: admin.cookie, data: adminTransferData, status: 201 });
+    await request('/api/transfers/' + removable.id, { cookie, method: 'DELETE', data: {} });
+    const { body: transfers } = await request('/api/transfers', { cookie });
+    assert.deepEqual(transfers.map(item => item.id), [adminTransfer.id, id]);
+    assert.equal(transfers[0].canEdit, true);
+    const receiptId = transfers.find(item => item.id === id).receipts[0].id;
+    const fire = { target: 'transfer', id, emoji: 'fire', active: true };
+    const heart = { target: 'receipt', id: receiptId, emoji: 'heart', active: true };
+    for (const data of [fire, fire]) await request('/api/reactions', { cookie, data });
+    await request('/api/reactions', { cookie, data: heart, status: 400 });
+    const transferHeart = { ...fire, emoji: 'heart' };
+    await request('/api/reactions', { cookie, data: transferHeart });
+    await stop();
+    const legacy = new DatabaseSync(join(folder, 'test.sqlite'));
+    try {
+      legacy.prepare('DELETE FROM contacts WHERE name = ?').run(transfer.sender);
+      legacy.prepare('UPDATE contacts SET deleted_at = ? WHERE name = ?').run('2026-01-01T00:00:00Z', transfer.recipient);
+      legacy.exec('PRAGMA user_version = 0');
+    } finally {
+      legacy.close();
+    }
+    await start();
+    const { body: persistedChat } = await request('/api/chat?after=' + sent.body.id, { cookie: admin.cookie });
+    assert.deepEqual(persistedChat.messages.map(item => item.id), [reply.id]);
+    assert.equal(persistedChat.unread, 0);
+    const { body: savedContacts } = await request('/api/contacts', { cookie });
+    assert.deepEqual(savedContacts.map(item => item.name), ['علی ایرانی', 'گیرنده دوم', transfer.sender]);
+    await request(contactPath, { cookie, method: 'DELETE', data: {} });
+    const { body: remainingContacts } = await request('/api/contacts', { cookie });
+    assert.deepEqual(remainingContacts.map(item => item.name), ['گیرنده دوم', transfer.sender]);
+    const { body: [second, first] } = await request('/api/transfers', { cookie: admin.cookie });
+    assert.equal(second.recipient, 'گیرنده دوم');
+    assert.equal(second.amount, '4000000000000');
+    assert.equal(second.description, 'ویرایش توسط حسابدار');
+    assert.equal(first.description, 'شرح ویرایش‌شده');
+    assert.equal(first.recipient, 'طرف دوم نمونه');
+    assert.equal(first.receipts.length, 3);
+    assert.equal(first.receipts[0].note, 'فیش اول');
+    assert.equal(first.receipts[1].note, '');
+    assert.equal(first.receipts[0].tracking_code, '00042');
+    assert.equal(first.receipts[1].tracking_code, '');
+    assert.deepEqual(first.reactions, []);
+    assert.equal(first.heart_closed, 1);
+    assert.equal(first.receipts[0].reactions, undefined);
+    const { body: [, reacted] } = await request('/api/transfers', { cookie });
+    assert.deepEqual(reacted.reactions, ['fire']);
+    assert.equal(reacted.heart_closed, 1);
+    await request('/api/reactions', { cookie: admin.cookie, data: { ...transferHeart, active: false } });
+    await request('/api/reactions', { cookie, data: { ...fire, active: false } });
+    const { body: [, unreacted] } = await request('/api/transfers', { cookie });
+    assert.deepEqual(unreacted.reactions, []);
+    assert.equal(unreacted.heart_closed, 0);
+    await request(receipts, { cookie: admin.cookie, data: { amount: '۱' }, status: 201 });
+    const { body: [, withAdminReceipt] } = await request('/api/transfers', { cookie });
+    const adminReceiptPath = '/api/receipts/' + withAdminReceipt.receipts.at(-1).id;
+    assert.equal(withAdminReceipt.receipts.at(-1).canEdit, true);
+    await request(adminReceiptPath, { cookie, method: 'PATCH', data: { amount: '۲' } });
+    await request(adminReceiptPath, { cookie, method: 'PATCH', data: { amount: '۲' } });
+    const { body: [, withEditedAdminReceipt] } = await request('/api/transfers', { cookie });
+    assert.equal(withEditedAdminReceipt.receipts.at(-1).amount, '2000000000');
+    const receiptPath = '/api/receipts/' + receiptId;
+    await request(receiptPath, { cookie, method: 'PATCH', data: { amount: '۵۰۱' } });
+    await request(adminReceiptPath, { cookie, method: 'DELETE', data: {} });
+    const { body: [, updated] } = await request('/api/transfers', { cookie });
+    assert.equal(updated.receipts[0].amount, '501000000000');
+    assert.equal(updated.receipts[0].note, 'فیش اول');
+    assert.equal(updated.receipts[0].tracking_code, '00042');
+    assert.equal(updated.receipts.length, 3);
+    await request(receiptPath, { cookie, method: 'PATCH', data: { trackingCode: 'AB-003' } });
+    const { body: [, withNewTrackingCode] } = await request('/api/transfers', { cookie });
+    assert.equal(withNewTrackingCode.receipts[0].tracking_code, 'AB-003');
+    assert.equal(withNewTrackingCode.receipts[0].amount, '501000000000');
+    await request(receiptPath, { cookie, method: 'PATCH', data: { trackingCode: '' } });
+    const { body: [, withoutTrackingCode] } = await request('/api/transfers', { cookie });
+    assert.equal(withoutTrackingCode.receipts[0].tracking_code, '');
+    await request(receiptPath, { cookie, method: 'DELETE', data: {} });
+    await request(receiptPath, { cookie, method: 'PATCH', data: { amount: '۲' }, status: 404 });
+    const { body: [, afterReceiptDelete] } = await request('/api/transfers', { cookie });
+    assert.equal(afterReceiptDelete.receipts.length, 2);
+    assert.equal(BigInt(first.amount) - first.receipts.reduce((sum, item) => sum + BigInt(item.amount), 0n), 0n);
+    await request(transferPath, { cookie, method: 'DELETE', data: {} });
+    await request('/api/reactions', { cookie, data: fire, status: 404 });
+    await request(receipts, { cookie, data: { amount: '۱' }, status: 404 });
+    await request(transferPath, { cookie, method: 'PATCH', data: transfer, status: 404 });
+    const { body: remaining } = await request('/api/transfers', { cookie: admin.cookie });
+    assert.deepEqual(remaining.map(item => item.id), [adminTransfer.id]);
+    const secondSession = await request('/api/login', { data: credentials });
+    await request('/api/logout', { cookie: secondSession.cookie, data: {} });
+    await request('/api/me', { cookie: secondSession.cookie, status: 401 });
+
+    const userPath = '/api/users/' + accountant.body.id;
+    const editedAccount = { username: 'ledger.updated', name: 'حسابدار ویرایش‌شده' };
+    await request(userPath, { cookie, method: 'PATCH', data: editedAccount, status: 403 });
+    await request(userPath + '/password', { cookie, data: credentials, status: 403 });
+    await request(userPath, { cookie, method: 'DELETE', data: {}, status: 403 });
+    await request('/api/users/' + admin.body.id, { cookie: admin.cookie, method: 'DELETE', data: {}, status: 404 });
+    await request(userPath, { cookie: admin.cookie, method: 'PATCH', data: { ...editedAccount, username: 'admin' }, status: 409 });
+    await request(userPath, { cookie: admin.cookie, method: 'PATCH', data: editedAccount });
+    assert.equal((await request('/api/me', { cookie })).body.name, editedAccount.name);
+    const historical = await request('/api/transfers', { cookie, data: transfer, status: 201 });
+    await request('/api/transfers/' + historical.body.id + '/receipts', { cookie, data: { amount: '۱' }, status: 201 });
+    const newPassword = 'another-test-password-789';
+    await request(userPath + '/password', { cookie: admin.cookie, data: {}, status: 400 });
+    await request(userPath + '/password', { cookie: admin.cookie, data: { password: newPassword } });
+    await request('/api/me', { cookie, status: 401 });
+    await request('/api/login', { data: { username: editedAccount.username, password: credentials.password }, status: 401 });
+    const newSession = await request('/api/login', { data: { username: editedAccount.username, password: newPassword } });
+    await request(userPath, { cookie: admin.cookie, method: 'DELETE', data: {} });
+    await request('/api/me', { cookie: newSession.cookie, status: 401 });
+    await request('/api/login', { data: { username: editedAccount.username, password: newPassword }, status: 401 });
+    const { body: activeUsers } = await request('/api/users', { cookie: admin.cookie });
+    assert.deepEqual(activeUsers.map(item => item.id), [admin.body.id]);
+    const { body: ledgerAfterAccountDelete } = await request('/api/transfers', { cookie: admin.cookie });
+    const retained = ledgerAfterAccountDelete.find(item => item.id === historical.body.id);
+    assert.equal(retained.author, editedAccount.name);
+    assert.equal(retained.receipts.length, 1);
+    const archive = {
+      version: 1,
+      transfers: [{
+        id: retained.id, key: retained.backup_key, amount: retained.amount, created: retained.created,
+        sender: retained.sender, recipient: retained.recipient, description: retained.description,
+        author: retained.author, baabroo: retained.baabroo, heartClosed: retained.heart_closed,
+        receipts: retained.receipts.map(item => ({
+          id: item.id, key: item.backup_key, amount: item.amount, created: item.created,
+          author: item.author, note: item.note, trackingCode: item.tracking_code,
+        })),
+      }],
+    };
+    const importArchive = (data, status = 200) => request('/api/backup/import', { cookie: admin.cookie, data, status });
+    assert.deepEqual((await importArchive(archive)).body, {
+      transfers: { added: 0, restored: 0, existing: 1 },
+      receipts: { added: 0, restored: 0, existing: 1 },
+    });
+    const original = archive.transfers[0];
+    const originalReceipt = original.receipts[0];
+    await request('/api/receipts/' + originalReceipt.id, { cookie: admin.cookie, method: 'DELETE', data: {} });
+    assert.equal((await importArchive(archive)).body.receipts.restored, 1);
+    await request('/api/transfers/' + original.id, { cookie: admin.cookie, method: 'DELETE', data: {} });
+    assert.equal((await importArchive(archive)).body.transfers.restored, 1);
+    const secondSource = {
+      ...original, id: 9876, key: 'a'.repeat(32), sender: 'طرف جدید',
+      receipts: [{ ...originalReceipt, id: 8765, key: 'b'.repeat(32), trackingCode: '00007' }],
+    };
+    assert.deepEqual((await importArchive({ version: 1, transfers: [secondSource] })).body, {
+      transfers: { added: 1, restored: 0, existing: 0 },
+      receipts: { added: 1, restored: 0, existing: 0 },
+    });
+    const repeated = await importArchive({ version: 1, transfers: [secondSource] });
+    assert.equal(repeated.body.transfers.existing, 1);
+    assert.equal(repeated.body.receipts.existing, 1);
+    const mislinked = { ...secondSource, id: 9999, key: 'c'.repeat(32), receipts: [originalReceipt] };
+    await importArchive({ version: 1, transfers: [mislinked] }, 400);
+    const { body: restoredLedger } = await request('/api/transfers', { cookie: admin.cookie });
+    assert.equal(restoredLedger.length, ledgerAfterAccountDelete.length + 1);
+    const loaded = restoredLedger.find(item => item.backup_key === secondSource.key);
+    assert.equal(loaded.author, retained.author);
+    assert.equal(loaded.receipts[0].tracking_code, '00007');
+    assert.equal(loaded.created, secondSource.created);
+    const { body: oldFormat } = await importArchive({ version: 0, transfers: [original] });
+    assert.equal(oldFormat.transfers.existing, 1);
+    assert.equal(oldFormat.receipts.existing, 1);
+  } finally {
+    await stop();
+    await rm(folder, { recursive: true, force: true });
+  }
+});

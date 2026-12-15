@@ -1,0 +1,650 @@
+import { createServer } from 'node:http';
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { contactKey } from './public/contact-name.js';
+import { configureBackup, restoreBackup, validateBackup } from './backup-store.mjs';
+import { migrateShops } from './shop-schema.mjs';
+
+const database = process.env.CHECKBOT_DB || 'data/checkbot.sqlite';
+mkdirSync(dirname(database), { recursive: true });
+const db = new DatabaseSync(database);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+    password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin', 'accountant')), deleted_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS transfers (
+    id INTEGER PRIMARY KEY, amount TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+    baabroo INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '', deleted_at TEXT,
+    heart_closed INTEGER NOT NULL DEFAULT 0 CHECK(heart_closed IN (0, 1))
+  );
+  CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY, transfer_id INTEGER NOT NULL REFERENCES transfers(id), amount TEXT NOT NULL,
+    note TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created TEXT NOT NULL,
+    deleted_at TEXT, tracking_code TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS receipts_by_transfer ON receipts(transfer_id);
+  CREATE TABLE IF NOT EXISTS message_reactions (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    target TEXT NOT NULL CHECK(target IN ('transfer', 'receipt')),
+    message_id INTEGER NOT NULL,
+    emoji TEXT NOT NULL CHECK(emoji IN ('fire', 'heart')),
+    PRIMARY KEY (user_id, target, message_id, emoji)
+  );
+  CREATE TABLE IF NOT EXISTS contacts (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL, deleted_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    client_id TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created TEXT NOT NULL,
+    UNIQUE(user_id, client_id)
+  );
+  CREATE TABLE IF NOT EXISTS chat_reads (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    last_read_id INTEGER NOT NULL REFERENCES chat_messages(id)
+  );
+`);
+const get = (sql, ...args) => db.prepare(sql).get(...args);
+const all = (sql, ...args) => db.prepare(sql).all(...args);
+const run = (sql, ...args) => db.prepare(sql).run(...args);
+db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
+try {
+  if (!all('PRAGMA table_info(users)').some(column => column.name === 'deleted_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN deleted_at TEXT');
+  }
+  const transferColumns = all('PRAGMA table_info(transfers)').map(column => column.name);
+  if (!transferColumns.includes('description')) {
+    db.exec("ALTER TABLE transfers ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  }
+  if (!transferColumns.includes('deleted_at')) {
+    db.exec('ALTER TABLE transfers ADD COLUMN deleted_at TEXT');
+  }
+  if (!transferColumns.includes('heart_closed')) {
+    db.exec(`
+      ALTER TABLE transfers ADD COLUMN heart_closed INTEGER NOT NULL DEFAULT 0 CHECK(heart_closed IN (0, 1));
+      UPDATE transfers SET heart_closed = 1 WHERE id IN (
+        SELECT message_id FROM message_reactions WHERE target = 'transfer' AND emoji = 'heart'
+      );
+    `);
+  }
+  const receiptColumns = all('PRAGMA table_info(receipts)').map(column => column.name);
+  if (!receiptColumns.includes('deleted_at')) {
+    db.exec('ALTER TABLE receipts ADD COLUMN deleted_at TEXT');
+  }
+  if (!receiptColumns.includes('tracking_code')) {
+    db.exec("ALTER TABLE receipts ADD COLUMN tracking_code TEXT NOT NULL DEFAULT ''");
+  }
+  migrateShops(db);
+  configureBackup(db);
+  if (get('PRAGMA user_version').user_version < 1) {
+    const addHistoricalContact = db.prepare(`
+      INSERT INTO contacts(name, name_key, shop_id)
+      SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE shop_id = ? AND name_key = ?)
+    `);
+    const historicalParties = db.prepare('SELECT sender, recipient, shop_id FROM transfers WHERE deleted_at IS NULL ORDER BY id');
+    for (const { sender, recipient, shop_id } of historicalParties.iterate()) {
+      for (const name of [sender, recipient]) {
+        const key = contactKey(name);
+        if (key) addHistoricalContact.run(name, key, shop_id, shop_id, key);
+      }
+    }
+    db.exec('PRAGMA user_version = 1');
+  }
+  if (get('PRAGMA foreign_key_check')) throw new Error('Database migration failed foreign key checks');
+  db.exec('COMMIT');
+} catch (error) {
+  db.exec('ROLLBACK');
+  throw error;
+}
+db.exec('PRAGMA foreign_keys = ON');
+const hash = value => createHash('sha256').update(value).digest('hex');
+const now = () => new Date().toISOString();
+const lifetime = 8 * 60 * 60;
+const secure = process.env.CHECKBOT_SECURE_COOKIE === '1' ? '; Secure' : '';
+const development = process.argv.includes('--dev');
+const revision = development ? randomBytes(12).toString('hex') : '';
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup']);
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/app.js', ['app.js', 'text/javascript']],
+  ['/chat.js', ['chat.js', 'text/javascript']],
+  ['/solar-calendar.js', ['solar-calendar.js', 'text/javascript']],
+  ['/backup.js', ['backup.js', 'text/javascript']],
+  ['/theme.js', ['theme.js', 'text/javascript']],
+  ['/contact-name.js', ['contact-name.js', 'text/javascript']],
+  ['/style.css', ['style.css', 'text/css']],
+  ['/fonts/Shabnam.woff2', ['fonts/Shabnam.woff2', 'font/woff2']],
+  ['/fonts/Shabnam-Bold.woff2', ['fonts/Shabnam-Bold.woff2', 'font/woff2']],
+  ['/fonts/Shabnam-LICENSE.txt', ['fonts/Shabnam-LICENSE.txt', 'text/plain']],
+].map(([url, [file, type]]) => [url, [readFileSync(new URL(`./public/${file}`, import.meta.url)), type]]));
+if (development) {
+  const [html, type] = assets.get('/');
+  assets.set('/', [html.toString().replace('</head>', `<meta name="checkbot-revision" content="${revision}">\n</head>`), type]);
+}
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), { status });
+}
+
+function field(value, label, max = 100) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > max) {
+    fail(400, `${label} را وارد کنید (حداکثر ${max} نویسه).`);
+  }
+  return value.trim();
+}
+
+function password(value) {
+  if (typeof value !== 'string' || value.length < 12 || value.length > 128) {
+    fail(400, 'رمز عبور باید ۱۲ تا ۱۲۸ نویسه داشته باشد.');
+  }
+  return value;
+}
+
+function digest(value, salt) {
+  return scryptSync(value, salt, 64);
+}
+
+function accountUsername(value) {
+  const username = field(value, 'نام کاربری', 40).toLowerCase();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) {
+    fail(400, 'نام کاربری باید ۳ تا ۴۰ حرف انگلیسی، عدد یا نشانهٔ . _ - داشته باشد.');
+  }
+  return username;
+}
+
+function encodePassword(value) {
+  const salt = randomBytes(16).toString('hex');
+  return `${salt}:${digest(password(value), salt).toString('hex')}`;
+}
+
+function createUser(data, role, shop = null) {
+  try {
+    return run('INSERT INTO users(username, name, password, role, shop_id) VALUES (?, ?, ?, ?, ?)',
+      accountUsername(data.username), field(data.name, 'نام نمایشی'), encodePassword(data.password), role, shop).lastInsertRowid;
+  } catch (error) {
+    if (error.errcode === 2067) fail(409, 'این نام کاربری یا نقش ادمین قبلاً ثبت شده است.');
+    throw error;
+  }
+}
+
+function editAccountant(shop, id, data) {
+  try {
+    const result = run(`
+      UPDATE users SET username = ?, name = ? WHERE id = ? AND shop_id = ? AND role = 'accountant' AND deleted_at IS NULL
+    `, accountUsername(data.username), field(data.name, 'نام نمایشی'), id, shop);
+    if (!result.changes) fail(404, 'حسابدار پیدا نشد.');
+    return { id };
+  } catch (error) {
+    if (error.errcode === 2067) fail(409, 'این نام کاربری قبلاً ثبت شده است.');
+    throw error;
+  }
+}
+
+function revokeAccountantSessions(shop, id, { password: newPassword } = {}) {
+  const removing = newPassword === undefined;
+  const value = removing ? now() : encodePassword(newPassword);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = removing
+      ? run("UPDATE users SET deleted_at = ? WHERE id = ? AND shop_id = ? AND role = 'accountant' AND deleted_at IS NULL", value, id, shop)
+      : run("UPDATE users SET password = ? WHERE id = ? AND shop_id = ? AND role = 'accountant' AND deleted_at IS NULL", value, id, shop);
+    if (!result.changes) fail(404, 'حسابدار پیدا نشد.');
+    run('DELETE FROM sessions WHERE user_id = ?', id);
+    db.exec('COMMIT');
+    return { id };
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function amount(value) {
+  const normalized = field(value, 'مبلغ', 40)
+    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632));
+  if (!/^\d{1,18}$/.test(normalized)) {
+    fail(400, 'مبلغ را فقط با رقم و بدون اعشار یا جداکننده وارد کنید.');
+  }
+  const scaledAmount = BigInt(normalized) * 1000000000n;
+  if (scaledAmount <= 0n) fail(400, 'مبلغ باید بیشتر از صفر باشد.');
+  return String(scaledAmount);
+}
+
+function trackingCode(value) {
+  return typeof value === 'string' && !value.trim() ? '' : field(value, 'کد پیگیری', 100);
+}
+
+async function body(request, limit = 8192) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
+    fail(415, 'نوع درخواست پشتیبانی نمی‌شود.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) fail(413, 'درخواست بیش از حد بزرگ است.');
+    chunks.push(chunk);
+  }
+  let data;
+  try { data = JSON.parse(Buffer.concat(chunks, size).toString('utf8')); } catch { fail(400, 'درخواست نامعتبر است.'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'درخواست نامعتبر است.');
+  return data;
+}
+
+transaction(() => {
+  if (process.env.CHECKBOT_SUPERADMIN_PASSWORD && !get("SELECT id FROM users WHERE role = 'superadmin'")) {
+    createUser({
+      username: process.env.CHECKBOT_SUPERADMIN_USER || 'superadmin',
+      name: 'سوپرادمین',
+      password: process.env.CHECKBOT_SUPERADMIN_PASSWORD,
+    }, 'superadmin');
+  }
+  if (process.env.CHECKBOT_ADMIN_PASSWORD && !get("SELECT id FROM users WHERE role = 'admin'")) {
+    const shop = run("INSERT INTO shops(name) VALUES ('مغازهٔ اولیه')").lastInsertRowid;
+    createUser({
+      username: process.env.CHECKBOT_ADMIN_USER || 'admin',
+      name: 'مدیر سامانه',
+      password: process.env.CHECKBOT_ADMIN_PASSWORD,
+    }, 'admin', shop);
+  }
+});
+
+const loginAttempts = new Map();
+function login(data, ip, response) {
+  const time = Date.now();
+  for (const [address, attempt] of loginAttempts) {
+    if (attempt.expires <= time) loginAttempts.delete(address);
+  }
+  const attempt = loginAttempts.get(ip) || { count: 0, expires: time + 60000 };
+  if (attempt.count >= 10) fail(429, 'تلاش‌های ورود زیاد است. یک دقیقه دیگر امتحان کنید.');
+  attempt.count++;
+  loginAttempts.set(ip, attempt);
+  const username = typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
+  const user = get(`
+    SELECT u.*, shops.name AS shop_name FROM users u LEFT JOIN shops ON shops.id = u.shop_id
+    WHERE u.username = ? AND u.deleted_at IS NULL
+  `, username);
+  const [salt, expected] = (user?.password || `missing:${'0'.repeat(128)}`).split(':');
+  const value = typeof data.password === 'string' && data.password.length <= 128 ? data.password : '';
+  if (!timingSafeEqual(digest(value, salt), Buffer.from(expected, 'hex')) || !user) {
+    fail(401, 'نام کاربری یا رمز عبور درست نیست.');
+  }
+  loginAttempts.delete(ip);
+  const token = randomBytes(32).toString('hex');
+  run('DELETE FROM sessions WHERE expires <= ?', time);
+  const session = run(`
+    INSERT INTO sessions(token, user_id, expires)
+    SELECT ?, id, ? FROM users WHERE id = ? AND username = ? AND password = ? AND deleted_at IS NULL
+  `, hash(token), time + lifetime * 1000, user.id, username, user.password);
+  if (!session.changes) fail(401, 'نام کاربری یا رمز عبور درست نیست.');
+  response.setHeader('Set-Cookie', `checkbot=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${lifetime}${secure}`);
+  return { id: user.id, role: user.role, name: user.name, shop_name: user.shop_name };
+}
+
+function saveContact(shop, data, id) {
+  const name = field(data.name, 'نام مخاطب');
+  const key = contactKey(name);
+  if (!key) fail(400, 'نام مخاطب را وارد کنید.');
+  try {
+    if (id === undefined) {
+      return { id: run('INSERT INTO contacts(shop_id, name, name_key) VALUES (?, ?, ?)', shop, name, key).lastInsertRowid };
+    }
+    const result = run('UPDATE contacts SET name = ?, name_key = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', name, key, id, shop);
+    if (!result.changes) fail(404, 'مخاطب پیدا نشد.');
+    return { id };
+  } catch (error) {
+    if (error.errcode === 2067) fail(409, 'مخاطبی با این نام وجود دارد.');
+    throw error;
+  }
+}
+
+function transferFields(data, previousAmount) {
+  const rawDescription = data.description ?? '';
+  const description = typeof rawDescription === 'string' && !rawDescription.trim()
+    ? '' : field(rawDescription, 'شرح حواله', 250);
+  const value = data.amount === undefined && previousAmount !== undefined ? previousAmount : amount(data.amount);
+  return [value, field(data.sender, 'طرف اول'), description, field(data.recipient, 'طرف دوم')];
+}
+
+function transaction(write) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = write();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function rememberParty(shop, name) {
+  const key = contactKey(name);
+  if (!key) fail(400, 'نام طرف حواله را وارد کنید.');
+  run(`
+    INSERT INTO contacts(shop_id, name, name_key) VALUES (?, ?, ?)
+    ON CONFLICT(shop_id, name_key) WHERE deleted_at IS NULL DO NOTHING
+  `, shop, name, key);
+}
+
+function unreadChat({ id, shop_id }) {
+  return get(`
+    SELECT COUNT(*) AS count FROM chat_messages
+    WHERE shop_id = ? AND id > COALESCE((SELECT last_read_id FROM chat_reads WHERE user_id = ?), 0) AND user_id <> ?
+  `, shop_id, id, id).count;
+}
+
+function chatMessages(requestUrl, user) {
+  const query = new URL(requestUrl, 'http://localhost').searchParams;
+  const before = query.get('before');
+  const after = query.get('after');
+  for (const cursor of [before, after]) {
+    if (cursor !== null && !/^\d{1,15}$/.test(cursor)) fail(400, 'شناسهٔ پیام نامعتبر است.');
+  }
+  if (before !== null && after !== null) fail(400, 'شناسهٔ پیام نامعتبر است.');
+  const conditions = after !== null ? 'AND m.id > ?' : (before !== null ? 'AND m.id < ?' : '');
+  const args = after !== null || before !== null ? [Number(after ?? before)] : [];
+  const messages = all(`
+    SELECT m.id, m.user_id, m.message, m.created, u.name AS author
+    FROM chat_messages m JOIN users u ON m.user_id = u.id
+    WHERE m.shop_id = ? ${conditions} ORDER BY m.id ${after !== null ? 'ASC' : 'DESC'} LIMIT 51
+  `, user.shop_id, ...args);
+  const more = messages.length > 50;
+  if (more) messages.pop();
+  if (after === null) messages.reverse();
+  return { messages, more, unread: unreadChat(user) };
+}
+
+function sendChatMessage({ id, shop_id }, data) {
+  const message = field(data.message, 'متن پیام', 2000);
+  if (typeof data.clientId !== 'string' || !/^[0-9a-f-]{36}$/i.test(data.clientId)) {
+    fail(400, 'شناسهٔ ارسال پیام نامعتبر است.');
+  }
+  run(`
+    INSERT INTO chat_messages(shop_id, user_id, client_id, message, created) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, client_id) DO NOTHING
+  `, shop_id, id, data.clientId, message, now());
+  return { id: get('SELECT id FROM chat_messages WHERE shop_id = ? AND user_id = ? AND client_id = ?', shop_id, id, data.clientId).id };
+}
+
+function markChatRead(user, through) {
+  if (!Number.isSafeInteger(through) || through < 1) fail(400, 'شناسهٔ پیام نامعتبر است.');
+  const result = run(`
+    INSERT INTO chat_reads(user_id, last_read_id)
+    SELECT ?, id FROM chat_messages WHERE id = ? AND shop_id = ?
+    ON CONFLICT(user_id) DO UPDATE SET last_read_id = MAX(chat_reads.last_read_id, excluded.last_read_id)
+  `, user.id, through, user.shop_id);
+  if (!result.changes) fail(404, 'پیام پیدا نشد.');
+  return { unread: unreadChat(user) };
+}
+
+function transferRows(user) {
+  const reactions = new Map();
+  for (const { message_id, emoji } of all(
+    "SELECT message_id, emoji FROM message_reactions WHERE user_id = ? AND target = 'transfer' AND emoji = 'fire'", user.id
+  )) {
+    if (!reactions.has(message_id)) reactions.set(message_id, []);
+    reactions.get(message_id).push(emoji);
+  }
+  const transfers = all(`
+    SELECT t.*, COALESCE(t.imported_author, u.name) AS author FROM transfers t JOIN users u ON t.user_id = u.id
+    WHERE t.shop_id = ? AND t.deleted_at IS NULL ORDER BY t.id DESC
+  `, user.shop_id);
+  const byId = new Map(transfers.map(transfer => {
+    transfer.receipts = [];
+    transfer.canEdit = true;
+    transfer.reactions = reactions.get(transfer.id) || [];
+    return [transfer.id, transfer];
+  }));
+  for (const receipt of all(`
+    SELECT r.*, COALESCE(r.imported_author, u.name) AS author FROM receipts r JOIN users u ON r.user_id = u.id
+    JOIN transfers t ON r.transfer_id = t.id
+    WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY r.id
+  `, user.shop_id)) {
+    receipt.canEdit = true;
+    byId.get(receipt.transfer_id)?.receipts.push(receipt);
+  }
+  return transfers;
+}
+
+function saveReaction(user, { target, id, emoji, active }) {
+  if (target !== 'transfer' || !Number.isSafeInteger(id) || id < 1
+      || !['fire', 'heart'].includes(emoji) || typeof active !== 'boolean') {
+    fail(400, 'واکنش نامعتبر است.');
+  }
+  const message = get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, user.shop_id);
+  if (!message) fail(404, 'پیام پیدا نشد.');
+  if (emoji === 'heart') {
+    const result = run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
+    if (!result.changes) fail(404, 'پیام پیدا نشد.');
+    return { active };
+  }
+  if (active) {
+    run('INSERT OR IGNORE INTO message_reactions VALUES (?, ?, ?, ?)', user.id, target, id, emoji);
+  } else {
+    run('DELETE FROM message_reactions WHERE user_id = ? AND target = ? AND message_id = ? AND emoji = ?',
+      user.id, target, id, emoji);
+  }
+  return {};
+}
+
+async function route(request, response, path) {
+  const method = request.method;
+  if (method === 'POST' && path === '/api/login') return login(await body(request), request.socket.remoteAddress, response);
+  const token = request.headers.cookie?.match(/(?:^|;\s*)checkbot=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const session = token && hash(token);
+  const user = session && get(`
+    SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name
+    FROM sessions s JOIN users u ON s.user_id = u.id LEFT JOIN shops ON shops.id = u.shop_id
+    WHERE s.token = ? AND s.expires > ? AND u.deleted_at IS NULL
+  `, session, Date.now());
+  if (!user) fail(401, 'ابتدا وارد حساب خود شوید.');
+  if (method === 'GET' && path === '/api/me') {
+    const { id, role, name, shop_name } = user;
+    return { id, role, name, shop_name };
+  }
+  if (method === 'POST' && path === '/api/logout') {
+    await body(request);
+    run('DELETE FROM sessions WHERE token = ?', session);
+    response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    return {};
+  }
+  if (path === '/api/shops') {
+    if (user.role !== 'superadmin') fail(403, 'مدیریت مغازه‌ها فقط در دسترس سوپرادمین است.');
+    if (method === 'GET') return all(`
+      SELECT s.id, s.name, u.name AS admin_name, u.username AS admin_username
+      FROM shops s LEFT JOIN users u ON u.shop_id = s.id AND u.role = 'admin' AND u.deleted_at IS NULL
+      ORDER BY s.id
+    `);
+    if (method === 'POST') {
+      const data = await body(request);
+      const id = transaction(() => {
+        const shop = run('INSERT INTO shops(name) VALUES (?)', field(data.shopName, 'نام مغازه')).lastInsertRowid;
+        createUser(data, 'admin', shop);
+        return shop;
+      });
+      response.statusCode = 201;
+      return { id };
+    }
+    fail(404, 'این مسیر پیدا نشد.');
+  }
+  if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
+  const shop = user.shop_id;
+  if (method === 'POST' && path === '/api/backup/import') {
+    const records = validateBackup(await body(request, 12 * 1024 * 1024));
+    return transaction(() => restoreBackup(db, records, user));
+  }
+  if (method === 'GET' && path === '/api/chat') return chatMessages(request.url, user);
+  if (method === 'GET' && path === '/api/chat/unread') return { unread: unreadChat(user) };
+  if (method === 'POST' && path === '/api/chat/messages') {
+    const message = sendChatMessage(user, await body(request));
+    response.statusCode = 201;
+    return message;
+  }
+  if (method === 'POST' && path === '/api/chat/read') return markChatRead(user, (await body(request)).through);
+  if (method === 'POST' && path === '/api/reactions') return saveReaction(user, await body(request));
+  if (path === '/api/contacts') {
+    if (method === 'GET') return all('SELECT id, name FROM contacts WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
+    if (method === 'POST') {
+      const contact = saveContact(shop, await body(request));
+      response.statusCode = 201;
+      return contact;
+    }
+  }
+  const contactPath = path.match(/^\/api\/contacts\/(\d{1,15})$/);
+  if (contactPath && ['PATCH', 'DELETE'].includes(method)) {
+    const id = Number(contactPath[1]);
+    const data = await body(request);
+    if (method === 'PATCH') return saveContact(shop, data, id);
+    const result = run('UPDATE contacts SET deleted_at = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', now(), id, shop);
+    if (!result.changes) fail(404, 'مخاطب پیدا نشد.');
+    return { id };
+  }
+  if (path === '/api/users') {
+    if (user.role !== 'admin') fail(403, 'مدیریت کاربران فقط در دسترس ادمین است.');
+    if (method === 'GET') return all('SELECT id, name, username, role FROM users WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
+    if (method === 'POST') {
+      createUser(await body(request), 'accountant', shop);
+      response.statusCode = 201;
+      return {};
+    }
+  }
+  const userPath = path.match(/^\/api\/users\/(\d{1,15})(\/password)?$/);
+  if (userPath) {
+    if (user.role !== 'admin') fail(403, 'مدیریت کاربران فقط در دسترس ادمین است.');
+    const id = Number(userPath[1]);
+    if (userPath[2] && method === 'POST') {
+      const data = await body(request);
+      return revokeAccountantSessions(shop, id, { password: password(data.password) });
+    }
+    if (!userPath[2] && method === 'PATCH') return editAccountant(shop, id, await body(request));
+    if (!userPath[2] && method === 'DELETE') {
+      await body(request);
+      return revokeAccountantSessions(shop, id);
+    }
+  }
+  if (path === '/api/transfers') {
+    if (method === 'GET') return transferRows(user);
+    if (method === 'POST') {
+      const data = await body(request);
+      const [value, sender, description, recipient] = transferFields(data);
+      const id = transaction(() => {
+        const timestamp = now();
+        const result = run(`
+          INSERT INTO transfers(shop_id, amount, sender, description, recipient, baabroo, user_id, created)
+          VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        `, shop, value, sender, description, recipient, user.id, timestamp);
+        rememberParty(shop, sender);
+        rememberParty(shop, recipient);
+        return result.lastInsertRowid;
+      });
+      response.statusCode = 201;
+      return { id };
+    }
+  }
+  const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);
+  if (transferPath && ['PATCH', 'DELETE'].includes(method)) {
+    const data = await body(request);
+    return transaction(() => {
+      const id = Number(transferPath[1]);
+      const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
+      if (!transfer) fail(404, 'حواله پیدا نشد.');
+      if (method === 'DELETE') {
+        run('UPDATE transfers SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+      } else {
+        const [value, sender, description, recipient] = transferFields(data, transfer.amount);
+        if (value === transfer.amount && sender === transfer.sender && description === transfer.description
+            && recipient === transfer.recipient) return { id };
+        if (contactKey(sender) !== contactKey(transfer.sender)) rememberParty(shop, sender);
+        if (contactKey(recipient) !== contactKey(transfer.recipient)) rememberParty(shop, recipient);
+        run('UPDATE transfers SET amount = ?, sender = ?, description = ?, recipient = ? WHERE id = ? AND shop_id = ?',
+          value, sender, description, recipient, id, shop);
+      }
+      return { id };
+    });
+  }
+  const receiptPath = path.match(/^\/api\/receipts\/(\d{1,15})$/);
+  if (receiptPath && ['PATCH', 'DELETE'].includes(method)) {
+    const data = await body(request);
+    return transaction(() => {
+      const id = Number(receiptPath[1]);
+      const receipt = get('SELECT * FROM receipts WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
+      const transfer = receipt && get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', receipt.transfer_id, shop);
+      if (!transfer) fail(404, 'فیش پیدا نشد.');
+      if (method === 'DELETE') {
+        run('UPDATE receipts SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+      } else {
+        const value = data.amount === undefined ? receipt.amount : amount(data.amount);
+        const code = data.trackingCode === undefined ? receipt.tracking_code : trackingCode(data.trackingCode);
+        if (value === receipt.amount && code === receipt.tracking_code) return { id };
+        run('UPDATE receipts SET amount = ?, tracking_code = ? WHERE id = ? AND shop_id = ?', value, code, id, shop);
+      }
+      return { id };
+    });
+  }
+  const target = path.match(/^\/api\/transfers\/(\d{1,15})\/receipts$/);
+  if (method === 'POST' && target) {
+    const data = await body(request);
+    const note = typeof data.note === 'string' ? data.note.trim() : '';
+    if (note.length > 500) fail(400, 'توضیح فیش حداکثر ۵۰۰ نویسه است.');
+    const value = amount(data.amount);
+    const code = trackingCode(data.trackingCode ?? '');
+    const id = transaction(() => {
+      const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(target[1]), shop);
+      if (!transfer) fail(404, 'حواله پیدا نشد.');
+      const timestamp = now();
+      const result = run(`
+        INSERT INTO receipts(shop_id, transfer_id, amount, note, tracking_code, user_id, created)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, shop, transfer.id, value, note, code, user.id, timestamp);
+      return result.lastInsertRowid;
+    });
+    response.statusCode = 201;
+    return { id };
+  }
+  fail(404, 'این مسیر پیدا نشد.');
+}
+
+createServer(async (request, response) => {
+  response.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Cache-Control', 'no-store');
+  const path = request.url.split('?')[0];
+  try {
+    if (request.method === 'GET' && ['/section-4', '/activity'].includes(path)) {
+      response.writeHead(302, { Location: '/settings' }).end();
+      return;
+    }
+    if (development && request.method === 'GET' && path === '/__revision') {
+      response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      response.end(revision);
+      return;
+    }
+    const asset = request.method === 'GET' && assets.get(workspacePages.has(path) ? '/' : path);
+    if (asset) {
+      response.setHeader('Content-Type', `${asset[1]}; charset=utf-8`);
+      response.end(asset[0]);
+      return;
+    }
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.end(JSON.stringify(await route(request, response, path)));
+  } catch (error) {
+    if (!error.status) console.error(error);
+    response.statusCode = error.status || 500;
+    response.end(JSON.stringify({ error: error.status ? error.message : 'خطایی در سرور رخ داد.' }));
+  }
+}).listen(Number(process.env.PORT || 3000), development ? '127.0.0.1' : process.env.HOST || '127.0.0.1', function () {
+  console.log(`Checkbot listening on ${this.address().address}:${this.address().port}`);
+});

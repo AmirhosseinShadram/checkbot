@@ -1,0 +1,159 @@
+import { createHash } from 'node:crypto';
+import { contactKey } from './public/contact-name.js';
+
+const tables = ['transfers', 'receipts'];
+
+export function configureBackup(db) {
+  for (const table of tables) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+    if (!columns.includes('backup_key')) db.exec(`ALTER TABLE ${table} ADD COLUMN backup_key TEXT`);
+    if (!columns.includes('imported_author')) db.exec(`ALTER TABLE ${table} ADD COLUMN imported_author TEXT`);
+    db.exec(`
+      UPDATE ${table} SET backup_key = lower(hex(randomblob(16))) WHERE backup_key IS NULL;
+      DROP INDEX IF EXISTS ${table}_backup_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS ${table}_shop_backup_key ON ${table}(shop_id, backup_key);
+      CREATE TRIGGER IF NOT EXISTS ${table}_set_backup_key AFTER INSERT ON ${table}
+      WHEN new.backup_key IS NULL BEGIN
+        UPDATE ${table} SET backup_key = lower(hex(randomblob(16))) WHERE id = new.id;
+      END;
+    `);
+  }
+  const columns = db.prepare('PRAGMA table_info(backup_aliases)').all();
+  const legacy = columns.length && !columns.some(column => column.name === 'shop_id');
+  if (legacy) db.exec('ALTER TABLE backup_aliases RENAME TO legacy_backup_aliases');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS backup_aliases (
+      shop_id INTEGER NOT NULL REFERENCES shops(id),
+      kind TEXT NOT NULL, source_key TEXT NOT NULL, record_id INTEGER NOT NULL,
+      PRIMARY KEY (shop_id, kind, source_key)
+    );
+  `);
+  if (legacy) db.exec(`
+    INSERT INTO backup_aliases SELECT 1, kind, source_key, record_id FROM legacy_backup_aliases;
+    DROP TABLE legacy_backup_aliases;
+  `);
+}
+
+function invalid(message = 'اطلاعات فایل بک‌آپ ناقص یا نامعتبر است.') {
+  throw Object.assign(new Error(message), { status: 400 });
+}
+
+function text(value, limit, required = false) {
+  if (typeof value !== 'string' || value.length > limit || (required && !value.trim())) invalid();
+  return value;
+}
+
+function record(value, legacy) {
+  if (!value || !Number.isSafeInteger(value.id) || value.id < 1) invalid();
+  const { id, key, amount, created, author } = value;
+  if (!legacy && (typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))) invalid();
+  if (typeof amount !== 'string' || !/^\d{1,27}$/.test(amount) || BigInt(amount) <= 0n) invalid();
+  if (typeof created !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(created)
+      || !Number.isFinite(Date.parse(created)) || new Date(created).toISOString() !== created) invalid();
+  return { id, key: legacy ? null : key, amount: String(BigInt(amount)), created, author: text(author, 100) };
+}
+
+export function validateBackup(data) {
+  if (![0, 1].includes(data.version) || !Array.isArray(data.transfers) || !data.transfers.length) invalid();
+  const legacy = data.version === 0;
+  const seen = new Set();
+  function unique(kind, item) {
+    const key = kind + ':' + (item.key ?? item.id);
+    if (seen.has(key)) invalid('یک شناسهٔ تکراری در فایل بک‌آپ وجود دارد.');
+    seen.add(key);
+  }
+  return data.transfers.map(source => {
+    const transfer = record(source, legacy);
+    unique('transfer', transfer);
+    if (!Array.isArray(source.receipts) || ![0, 1].includes(source.baabroo) || ![0, 1].includes(source.heartClosed)) invalid();
+    return {
+      ...transfer,
+      sender: text(source.sender, 100, true),
+      recipient: text(source.recipient, 100, true),
+      description: text(source.description, 250),
+      baabroo: source.baabroo,
+      heartClosed: source.heartClosed,
+      receipts: source.receipts.map(sourceReceipt => {
+        const receipt = record(sourceReceipt, legacy);
+        unique('receipt', receipt);
+        return { ...receipt, trackingCode: text(sourceReceipt.trackingCode, 100), note: text(sourceReceipt.note, 500) };
+      }),
+    };
+  });
+}
+
+function sourceKey(record, details) {
+  return record.key ?? 'legacy:' + createHash('sha256')
+    .update(JSON.stringify([record.id, record.created, record.amount, ...details])).digest('hex');
+}
+
+function sameTime(source, saved) {
+  return source.key ? source.created === saved.created : source.created.slice(0, 16) === saved.created.slice(0, 16);
+}
+
+export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
+  const alias = db.prepare('SELECT record_id FROM backup_aliases WHERE shop_id = ? AND kind = ? AND source_key = ?');
+  const remember = db.prepare('INSERT INTO backup_aliases VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING');
+  const stores = Object.fromEntries(tables.map(table => [table, {
+    byId: db.prepare(`SELECT * FROM ${table} WHERE shop_id = ? AND id = ?`),
+    byKey: db.prepare(`SELECT * FROM ${table} WHERE shop_id = ? AND backup_key = ?`),
+    restore: db.prepare(`UPDATE ${table} SET deleted_at = NULL WHERE shop_id = ? AND id = ?`),
+  }]));
+  const insertTransfer = db.prepare(`
+    INSERT INTO transfers(shop_id, amount, sender, recipient, baabroo, user_id, created, description, heart_closed, backup_key, imported_author)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertReceipt = db.prepare(`
+    INSERT INTO receipts(shop_id, transfer_id, amount, note, user_id, created, tracking_code, backup_key, imported_author)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const counts = { transfers: { added: 0, restored: 0, existing: 0 }, receipts: { added: 0, restored: 0, existing: 0 } };
+
+  function knownRecord(table, source, key) {
+    const mapped = alias.get(shop, table, key);
+    return mapped ? stores[table].byId.get(shop, mapped.record_id) : (source.key && stores[table].byKey.get(shop, source.key));
+  }
+
+  function findOrImport(table, source, key, sameRecord, insert) {
+    const store = stores[table];
+    const existing = knownRecord(table, source, key);
+    const candidate = existing || store.byId.get(shop, source.id);
+    const saved = existing || (candidate && sameRecord(candidate) ? candidate : null);
+    if (!saved) {
+      const id = insert();
+      remember.run(shop, table, key, id);
+      counts[table].added++;
+      return id;
+    }
+    if (saved.deleted_at) {
+      store.restore.run(shop, saved.id);
+      counts[table].restored++;
+    } else {
+      counts[table].existing++;
+    }
+    remember.run(shop, table, key, saved.id);
+    return saved.id;
+  }
+
+  for (const transfer of transfers) {
+    const parties = [transfer.sender, transfer.recipient, transfer.description].map(contactKey);
+    const key = sourceKey(transfer, parties);
+    const id = findOrImport('transfers', transfer, key, saved =>
+      sameTime(transfer, saved) && saved.amount === transfer.amount &&
+      [saved.sender, saved.recipient, saved.description].every((value, index) => contactKey(value) === parties[index]),
+    () => insertTransfer.run(shop, transfer.amount, transfer.sender, transfer.recipient, transfer.baabroo, userId,
+      transfer.created, transfer.description, transfer.heartClosed, transfer.key, transfer.author || null).lastInsertRowid);
+
+    for (const receipt of transfer.receipts) {
+      const receiptKey = sourceKey(receipt, [key, receipt.trackingCode, receipt.note]);
+      const known = knownRecord('receipts', receipt, receiptKey);
+      if (known && known.transfer_id !== id) invalid('یک فیش در فایل به حوالهٔ دیگری وابسته است.');
+      findOrImport('receipts', receipt, receiptKey, saved => saved.transfer_id === id &&
+        sameTime(receipt, saved) && saved.amount === receipt.amount && saved.tracking_code === receipt.trackingCode
+        && saved.note === receipt.note,
+      () => insertReceipt.run(shop, id, receipt.amount, receipt.note, userId, receipt.created,
+        receipt.trackingCode, receipt.key, receipt.author || null).lastInsertRowid);
+    }
+  }
+  return counts;
+}

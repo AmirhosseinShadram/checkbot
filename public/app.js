@@ -1,0 +1,1237 @@
+import { contactKey } from './contact-name.js';
+import { createChat } from './chat.js';
+import { setupSolarCalendar } from './solar-calendar.js';
+import { createBackup } from './backup.js';
+
+const $ = selector => document.querySelector(selector);
+const number = new Intl.NumberFormat('fa-IR');
+const ungroupedNumber = new Intl.NumberFormat('fa-IR', { useGrouping: false });
+const timeZone = 'Asia/Tehran';
+const time = new Intl.DateTimeFormat('fa-IR', { timeStyle: 'short', timeZone });
+const dayKey = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone });
+const dayLabel = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone });
+const fullDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone });
+const weekday = new Intl.DateTimeFormat('fa-IR', { weekday: 'long', timeZone });
+const solarDate = new Intl.DateTimeFormat('fa-IR', {
+  calendar: 'persian', year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
+});
+const unit = 1000000000n;
+const amountPattern = '[0-9۰-۹٠-٩]{1,18}';
+let transfers = [];
+let dailyTransfers = [];
+let shownDay = '';
+let contacts = [];
+let users = [];
+let selected = null;
+const ledgerFilters = new Set();
+let editing = null;
+let editingAmount = '';
+let editingReceipt = null;
+let deleting = null;
+let menuRow = null;
+let press = null;
+let suppressClickUntil = 0;
+let messageTimer;
+let sessionGeneration = 0;
+
+function money(value, grouped = true) {
+  const amount = BigInt(value);
+  const absolute = amount < 0n ? -amount : amount;
+  const fraction = String(absolute % unit).padStart(9, '0').replace(/0+$/, '');
+  return (amount < 0n ? '−' : '') + (grouped ? number : ungroupedNumber).format(absolute / unit)
+    + (fraction ? '٫' + fraction.replace(/\d/g, digit => number.format(Number(digit))) : '');
+}
+
+function notify(message) {
+  const bar = $('#status');
+  bar.textContent = message;
+  bar.hidden = false;
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { bar.hidden = true; }, 5500);
+}
+
+async function api(path, data, method = 'POST') {
+  const generation = sessionGeneration;
+  const options = data === undefined ? {} : {
+    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  };
+  const response = await fetch('/api/' + path, options);
+  const result = await response.json();
+  if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError');
+  if (!response.ok) {
+    if (response.status === 401 && path !== 'login') showLogin();
+    throw Object.assign(new Error(result.error), { status: response.status });
+  }
+  return result;
+}
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function bindForm(form, save, refresh) {
+  const error = node('p', '', 'form-error');
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  form.append(error);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"], button:not([type])');
+    button.disabled = true;
+    error.hidden = true;
+    try {
+      const result = await save(Object.fromEntries(new FormData(form)));
+      form.reset();
+      form.closest('dialog')?.close();
+      if (refresh) await refresh(result).catch(issue => notify(issue.message));
+    } catch (issue) {
+      error.textContent = issue.message;
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  form.closest('dialog')?.addEventListener('close', () => { error.hidden = true; });
+}
+
+function showLogin() {
+  sessionGeneration++;
+  chat.stop();
+  reportCalendar.clear($('#backup'));
+  backup.reset();
+  for (const suggestions of backupPartySuggestions) suggestions.close();
+  closeTransferActions();
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  $('#workspace').hidden = true;
+  $('#login').hidden = false;
+  $('#login-form').querySelector('input').focus();
+  transfers = [];
+  ledgerFilters.clear();
+  $('#ledger-filter').open = false;
+  dailyTransfers = [];
+  shownDay = '';
+  contacts = [];
+  users = [];
+  selected = null;
+  $('#transfers').replaceChildren();
+  $('#daily-results').replaceChildren();
+  $('#report-days').replaceChildren();
+  $('#daily-search').value = '';
+  $('#daily-summary').hidden = true;
+  $('#conversation').replaceChildren();
+  $('#user-list').replaceChildren();
+  $('#shop-list').replaceChildren();
+  $('#user-search').value = '';
+  $('#users-empty').hidden = true;
+  $('#contact-list').replaceChildren();
+  $('#picker-list').replaceChildren();
+  $('#contact-search').value = '';
+}
+
+async function showWorkspace(user) {
+  const path = location.pathname;
+  const admin = user.role === 'admin';
+  const superadmin = user.role === 'superadmin';
+  $('#workspace').classList.toggle('superadmin-workspace', superadmin);
+  $('.workspace-nav').hidden = superadmin;
+  $('#login').hidden = true;
+  $('#workspace').hidden = false;
+  if (superadmin) {
+    if (path !== '/shops') history.replaceState(null, '', '/shops');
+    chat.stop();
+    $('#workspace').classList.remove('has-chat-launch');
+    for (const screen of document.querySelectorAll('#workspace > main')) screen.hidden = screen.id !== 'shops';
+    await loadShops().catch(error => notify(error.message));
+    return;
+  }
+  if (path === '/shops') {
+    location.replace('/');
+    return;
+  }
+  $('#shops').hidden = true;
+  const shopName = $('#settings-shop-name');
+  shopName.textContent = user.shop_name || '';
+  shopName.hidden = !user.shop_name;
+  const settingsPage = ['/users', '/contacts', '/settings/app-order'].includes(path);
+  const activeSection = $('.nav-links a[href="' + (settingsPage ? '/settings' : path) + '"]');
+  activeSection?.setAttribute('aria-current', 'page');
+  chat.start(user, path === '/chat');
+  $('#ledger').hidden = path !== '/';
+  $('#detail').hidden = true;
+  $('#users').hidden = path !== '/users';
+  $('#settings').hidden = path !== '/settings';
+  $('#contacts').hidden = path !== '/contacts';
+  $('#backup').hidden = path !== '/backup';
+  $('#daily').hidden = path !== '/reports';
+  $('#app-order').hidden = path !== '/settings/app-order';
+  $('#reports').hidden = path !== '/section-5';
+  $('#manage-users').hidden = !admin;
+  $('#new-user').hidden = !admin;
+  $('#users-denied').hidden = admin;
+  $('#users-directory').hidden = !admin;
+  if (path === '/users' && admin) await loadUsers().catch(error => notify(error.message));
+  if (path === '/contacts') await loadContacts();
+  if (path === '/backup') {
+    await Promise.all([backup.load(), loadContacts().catch(error => notify(error.message))]);
+  }
+  if (path === '/reports') await loadDaily();
+  if (path === '/section-5') await loadReports();
+  if (path === '/') {
+    await loadTransfers();
+    const transferId = Number(new URLSearchParams(location.search).get('transfer'));
+    if (transfers.some(transfer => transfer.id === transferId)) {
+      selected = transferId;
+      renderDetail();
+      $('#back-to-ledger').focus();
+    } else {
+      scrollToLatestTransfer();
+    }
+  }
+}
+
+async function loadShops() {
+  const shops = await api('shops');
+  $('#shops-empty').hidden = shops.length > 0;
+  $('#shop-list').replaceChildren(...shops.map(shop => {
+    const row = node('li', undefined, 'person');
+    const details = node('div', undefined, 'person-name');
+    details.append(node('strong', shop.name));
+    if (shop.admin_username) {
+      const admin = node('p', shop.admin_name + ' · ', 'shop-admin');
+      admin.append(node('bdi', shop.admin_username));
+      details.append(admin);
+    }
+    row.append(details);
+    return row;
+  }));
+}
+
+function pairedDates(date, englishFormat) {
+  const key = dayKey.format(date);
+  const dates = node('span', undefined, 'paired-dates');
+  const english = node('time', englishFormat.format(date));
+  english.lang = 'en';
+  english.dir = 'ltr';
+  english.dateTime = key;
+  english.title = fullDate.format(date);
+  const solar = node('time', solarDate.format(date), 'report-solar-date');
+  solar.dir = 'ltr';
+  solar.dateTime = key;
+  solar.title = 'تاریخ شمسی';
+  dates.append(english, solar);
+  return dates;
+}
+
+function dateDivider(created) {
+  const line = node('div', undefined, 'date-divider');
+  line.append(pairedDates(new Date(created), dayLabel));
+  return line;
+}
+
+function datedEntries(entries, render, currentDay) {
+  const ordered = entries.toSorted((first, second) =>
+    first.created.localeCompare(second.created) || first.id - second.id);
+  const fragment = document.createDocumentFragment();
+  for (const entry of ordered) {
+    const day = dayKey.format(new Date(entry.created));
+    if (day !== currentDay) fragment.append(dateDivider(entry.created));
+    fragment.append(render(entry));
+    currentDay = day;
+  }
+  return fragment;
+}
+
+function scrollToLatestTransfer() {
+  window.scrollTo(0, document.documentElement.scrollHeight);
+}
+
+function reactionBar(message, interactive = true) {
+  const bar = node('span', undefined, 'reactions');
+  for (const [emoji, label, off, on] of [
+    ['fire', 'آتش', '🔥', '🔥'],
+    ['heart', 'قلب', '💙', '❤️'],
+  ]) {
+    const button = node(interactive ? 'button' : 'span', undefined, 'reaction ' + emoji);
+    button.setAttribute('aria-label', label);
+    const isActive = () => emoji === 'heart' ? Boolean(message.heart_closed) : message.reactions.includes(emoji);
+    function showReaction(control) {
+      const active = isActive();
+      if (interactive) control.setAttribute('aria-pressed', String(active));
+      else control.dataset.active = String(active);
+      control.textContent = active ? on : off;
+      if (emoji === 'heart') control.title = active ? 'قلب قرمز · کسری' : 'قلب آبی · در انتظار فیش';
+    }
+    showReaction(button);
+    bar.append(button);
+    if (!interactive) {
+      button.setAttribute('role', 'img');
+      button.setAttribute('aria-label', label + (isActive() ? ' فعال' : ' غیرفعال'));
+      continue;
+    }
+    button.type = 'button';
+    button.dataset.reaction = message.id + ':' + emoji;
+    button.addEventListener('click', async event => {
+      event.stopPropagation();
+      const active = !isActive();
+      const hadFocus = document.activeElement === button;
+      button.disabled = true;
+      try {
+        const result = await api('reactions', { target: 'transfer', id: message.id, emoji, active });
+        if (emoji === 'heart') {
+          const current = transfers.find(transfer => transfer.id === message.id);
+          const wasVisible = current && matchesLedgerFilter(current);
+          message.heart_closed = result.active;
+          if (current) {
+            current.heart_closed = result.active;
+            for (const item of document.querySelectorAll(`[data-balance-transfer="${message.id}"]`)) {
+              renderTransferBalance(item, current);
+            }
+            if (wasVisible !== matchesLedgerFilter(current)) {
+              renderList();
+              if (hadFocus && !$('#ledger').hidden) $('#ledger-filter summary').focus();
+            }
+          }
+        } else {
+          message.reactions = active ? [...message.reactions, emoji] : message.reactions.filter(item => item !== emoji);
+        }
+        for (const control of document.querySelectorAll(`[data-reaction="${button.dataset.reaction}"]`)) {
+          showReaction(control);
+        }
+      } catch (issue) {
+        notify(issue.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+  return bar;
+}
+
+function transferMessage(transfer, { showProgress = false, highlighted = {}, timestamp } = {}) {
+  const message = node('span', undefined, 'transfer-message');
+  const line = node('span', undefined, 'transfer-line');
+  line.dir = 'rtl';
+  const value = (field, text) => highlighted[field] ? node('mark', text, 'transfer-search-match') : text;
+  const amount = node('bdi');
+  amount.append(value('transferAmount', money(transfer.amount)));
+  line.append(amount, ' ', value('sender', transfer.sender), ' به ');
+  if (transfer.description) {
+    const description = node('bdi');
+    description.append(value('description', transfer.description));
+    line.append(node('span', '(', 'transfer-description-paren'), description,
+      node('span', ')', 'transfer-description-paren'), ' ');
+  }
+  line.append(value('recipient', transfer.recipient));
+  if (transfer.baabroo) line.append(' باابرو');
+  const metadata = node('small');
+  if (transfer.author) metadata.append(transfer.author, ' · ');
+  metadata.append(timestamp ?? time.format(new Date(transfer.created)));
+  message.append(node('span', 'حواله بانکی', 'message-label'), line, metadata);
+  if (showProgress) message.append(transferProgress(transfer));
+  return message;
+}
+
+function transferPreview(transfer, { highlighted, timestamp, interactive = true } = {}) {
+  const intro = node('div', undefined, 'original-message');
+  intro.append(transferMessage(transfer, { showProgress: true, highlighted, timestamp }), reactionBar(transfer, interactive));
+  return transferItem(intro, transfer);
+}
+
+function transferProgress(transfer) {
+  const target = BigInt(transfer.amount);
+  const paid = deposited(transfer);
+  const covered = paid > target ? target : paid;
+  const percentage = Number(covered * 10000n / target) / 100;
+  const progress = node('span', undefined, 'transfer-progress');
+  progress.setAttribute('role', 'progressbar');
+  progress.setAttribute('aria-label', 'پیشرفت واریز حواله');
+  progress.setAttribute('aria-valuenow', String(percentage));
+  const caption = `${money(paid)} واریز شده از ${money(target)}`
+    + (paid > target ? `، اضافه‌واریز ${money(paid - target)}` : '');
+  progress.setAttribute('aria-valuetext', caption);
+  progress.title = caption;
+
+  const track = node('span', undefined, 'transfer-progress-track');
+  const fill = node('span', undefined, 'transfer-progress-fill');
+  fill.style.inlineSize = percentage + '%';
+  track.append(fill);
+  progress.append(track);
+  if (paid >= target) progress.classList.add('transfer-progress-complete');
+  if (paid > target) {
+    progress.classList.add('transfer-progress-excess');
+    const extra = node('span', undefined, 'transfer-progress-overage');
+    const excess = paid - target;
+    const extraPercentage = excess >= target ? 100 : Number(excess * 10000n / target) / 100;
+    extra.style.inlineSize = extraPercentage * 0.12 + '%';
+    progress.append(extra);
+  }
+  return progress;
+}
+
+function transferItem(card, transfer) {
+  const item = node('div', undefined, 'transfer-item');
+  item.dataset.balanceTransfer = transfer.id;
+  item.append(card);
+  renderTransferBalance(item, transfer);
+  return item;
+}
+
+function renderTransferBalance(item, transfer) {
+  item.querySelector(':scope > .balance-badge')?.remove();
+  const difference = deposited(transfer) - BigInt(transfer.amount);
+  if (difference !== 0n) {
+    const excess = difference > 0n;
+    const status = excess ? 'اضافه‌واریز' : (transfer.heart_closed ? 'کسری' : 'مانده');
+    const style = excess ? 'balance-excess' : (transfer.heart_closed ? 'balance-shortage' : 'balance-remaining');
+    const badge = node('span', status + ' ', 'balance-badge ' + style);
+    badge.dir = 'rtl';
+    badge.append(node('bdi', money(excess ? difference : -difference)));
+    item.append(badge);
+  }
+}
+
+function deposited(transfer) {
+  return transfer.receipts.reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
+}
+
+function reportTransfer(transfer) {
+  const link = node('a', undefined, 'daily-transfer');
+  link.href = '/?transfer=' + transfer.id;
+  link.append(transferMessage(transfer));
+  return transferItem(link, transfer);
+}
+
+function reportTransferWithReceipts(transfer) {
+  const result = node('article', undefined, 'report-transfer');
+  result.append(reportTransfer(transfer));
+  if (transfer.receipts.length) {
+    const receipts = node('details', undefined, 'report-receipts');
+    const summary = node('summary', undefined, 'report-receipt-count');
+    const label = node('bdi', number.format(transfer.receipts.length) + ' فیش');
+    label.dir = 'rtl';
+    summary.append(label);
+    const list = node('div', undefined, 'report-receipt-list');
+    list.append(datedEntries(transfer.receipts, receipt => {
+      const entry = node('div', undefined, 'receipt');
+      entry.append(receiptMessage(receipt));
+      return entry;
+    }, dayKey.format(new Date(transfer.created))));
+    receipts.append(summary, list);
+    result.append(receipts);
+  }
+  return result;
+}
+
+function renderDaily() {
+  const now = new Date();
+  shownDay = dayKey.format(now);
+  $('#daily-date').dateTime = shownDay;
+  $('#daily-date').textContent = dayLabel.format(now);
+  $('#daily-date').title = fullDate.format(now);
+  const search = contactKey($('#daily-search').value);
+  const results = $('#daily-results');
+  $('#daily-summary').hidden = !search;
+  if (!search) {
+    results.replaceChildren();
+    return;
+  }
+  const matches = dailyTransfers.filter(transfer =>
+    dayKey.format(new Date(transfer.created)) === shownDay && contactKey(transfer.description).includes(search));
+  let paid = 0n;
+  let expected = 0n;
+  let hasRemaining = false;
+  let hasShortage = false;
+  for (const transfer of matches) {
+    const actual = deposited(transfer);
+    const amount = BigInt(transfer.amount);
+    paid += actual;
+    expected += amount;
+    if (actual < amount) {
+      if (transfer.heart_closed) hasShortage = true;
+      else hasRemaining = true;
+    }
+  }
+  const difference = paid - expected;
+  const excess = difference > 0n;
+  const differenceSummary = $('#daily-difference');
+  $('#daily-expected').textContent = money(expected);
+  $('#daily-paid').textContent = money(paid);
+  differenceSummary.hidden = difference === 0n;
+  differenceSummary.className = excess ? 'balance-excess' : (hasRemaining ? 'balance-remaining' : 'balance-shortage');
+  $('#daily-difference-label').textContent = excess ? 'اضافه‌واریز'
+    : (hasRemaining ? (hasShortage ? 'مانده و کسری' : 'مانده') : 'کسری');
+  $('#daily-difference-amount').textContent = money(excess ? difference : -difference);
+  if (!matches.length) {
+    results.replaceChildren(node('p', 'حواله‌ای با این شرح برای امروز پیدا نشد.', 'contact-empty'));
+    return;
+  }
+  results.replaceChildren(datedEntries(matches, reportTransfer, shownDay));
+}
+
+async function loadDaily() {
+  dailyTransfers = await api('transfers');
+  renderDaily();
+}
+
+async function loadReports() {
+  const entries = await api('transfers');
+  const report = $('#report-days');
+  const days = new Map();
+  for (const entry of entries) {
+    const key = dayKey.format(new Date(entry.created));
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(entry);
+  }
+  const orderedDays = [...days].toSorted(([first], [second]) => second.localeCompare(first));
+  report.replaceChildren(...orderedDays.map(([key, dayTransfers]) => {
+    const day = new Date(dayTransfers[0].created);
+    const section = node('details', undefined, 'report-day');
+    section.dataset.day = key;
+    const header = node('summary');
+    const dateLabel = node('span', undefined, 'report-day-label');
+    dateLabel.append(node('strong', weekday.format(day)), pairedDates(day, fullDate));
+    const count = node('span', undefined, 'report-count');
+    count.dir = 'rtl';
+    count.append(node('bdi', number.format(dayTransfers.length)), ' حواله');
+    header.append(dateLabel, count);
+    const list = node('div', undefined, 'daily-results report-day-results');
+    section.append(header, list);
+    section.addEventListener('toggle', () => {
+      if (section.open && !list.children.length) list.append(datedEntries(dayTransfers, reportTransferWithReceipts, key));
+    });
+    return section;
+  }));
+  filterReportDays();
+}
+
+function filterReportDays() {
+  const from = $('#report-date-from');
+  const to = $('#report-date-to');
+  const start = Date.parse(from.dataset.day);
+  const end = Date.parse(to.dataset.day);
+  const reversed = start > end;
+  const hasFilter = Boolean(from.dataset.day || to.dataset.day);
+  $('#report-date-clear').disabled = !hasFilter;
+  from.setAttribute('aria-invalid', String(reversed));
+  to.setAttribute('aria-invalid', String(reversed));
+  let visible = 0;
+  for (const row of $('#report-days').children) {
+    const day = Date.parse(row.dataset.day);
+    row.hidden = reversed || day < start || day > end;
+    if (!row.hidden) visible++;
+  }
+  const status = $('#report-date-status');
+  status.hidden = visible > 0;
+  if (reversed) {
+    status.textContent = 'تاریخ شروع باید قبل از تاریخ پایان یا برابر با آن باشد.';
+  } else {
+    status.textContent = hasFilter ? 'در این بازه حواله‌ای ثبت نشده است.' : 'هنوز حواله‌ای ثبت نشده است.';
+  }
+}
+
+function renderList() {
+  const list = $('#transfers');
+  const hasFilters = ledgerFilters.size > 0;
+  const visible = hasFilters ? transfers.filter(matchesLedgerFilter) : transfers;
+  $('#ledger-filter-empty').hidden = !hasFilters || visible.length > 0;
+  const selectedLabels = [];
+  for (const option of document.querySelectorAll('[data-ledger-filter]')) {
+    option.checked = ledgerFilters.has(option.dataset.ledgerFilter);
+    if (option.checked) selectedLabels.push(document.getElementById(option.getAttribute('aria-labelledby')).textContent);
+  }
+  const filterCount = $('#ledger-filter-count');
+  filterCount.hidden = !hasFilters;
+  filterCount.textContent = number.format(ledgerFilters.size) + ' فیلتر فعال';
+  const filterLabel = hasFilters ? 'فیلتر فعال، ' + selectedLabels.join('، ') : 'فیلتر حواله‌ها';
+  const filterButton = $('#ledger-filter summary');
+  filterButton.setAttribute('aria-label', filterLabel);
+  filterButton.title = filterLabel;
+  $('#ledger-filter').classList.toggle('has-selection', hasFilters);
+  $('#ledger-filter-clear').hidden = !hasFilters;
+  list.replaceChildren(datedEntries(visible, transfer => {
+    const row = node('article', undefined, 'row');
+    row.tabIndex = -1;
+    row.dataset.transfer = transfer.id;
+    const thread = node('button', undefined, 'thread-link');
+    thread.type = 'button';
+    if (transfer.canEdit) thread.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+    const arrow = node('span', '›');
+    arrow.setAttribute('aria-hidden', 'true');
+    const label = node('span');
+    label.dir = 'rtl';
+    if (transfer.receipts.length) {
+      label.append(node('bdi', number.format(transfer.receipts.length)), ' فیش');
+    } else {
+      label.textContent = 'ثبت فیش';
+    }
+    thread.append(label, arrow);
+    row.append(transferMessage(transfer, { showProgress: true }), reactionBar(transfer), thread);
+    return transferItem(row, transfer);
+  }));
+}
+
+function matchesLedgerFilter(transfer) {
+  if (!ledgerFilters.size) return true;
+  const closed = Boolean(transfer.heart_closed);
+  if (closed && ledgerFilters.has('closed')) return true;
+  const difference = deposited(transfer) - BigInt(transfer.amount);
+  return (ledgerFilters.has('shortage') && closed && difference < 0n)
+    || (ledgerFilters.has('excess') && difference > 0n);
+}
+
+function receiptMessage(receipt) {
+  const info = node('div');
+  info.append(node('span', receipt.author, 'message-label'), node('strong', money(receipt.amount)));
+  if (receipt.note) info.append(node('p', receipt.note));
+  if (receipt.tracking_code) {
+    const code = node('p', 'کد پیگیری ', 'receipt-code');
+    code.append(node('bdi', receipt.tracking_code));
+    info.append(code);
+  }
+  const message = node('div', undefined, 'receipt-message');
+  message.append(info, node('small', time.format(new Date(receipt.created))));
+  return message;
+}
+
+function renderDetail() {
+  const transfer = transfers.find(item => item.id === selected);
+  $('#ledger').hidden = Boolean(transfer);
+  $('#detail').hidden = !transfer;
+  updateReceiptKeyboardInset();
+  if (!transfer) return;
+  const receipts = node('div', undefined, 'receipt-thread');
+  receipts.append(datedEntries(transfer.receipts, receipt => {
+    const entry = node('div', undefined, 'receipt');
+    entry.dataset.receipt = receipt.id;
+    if (receipt.canEdit) {
+      entry.tabIndex = 0;
+      entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+    }
+    entry.append(receiptMessage(receipt));
+    return entry;
+  }, dayKey.format(new Date(transfer.created))));
+  const form = node('form', undefined, 'receipt-form');
+  const input = node('input');
+  input.name = 'amount';
+  input.inputMode = 'numeric';
+  input.pattern = amountPattern;
+  input.title = 'فقط رقم، بدون اعشار و جداکننده';
+  input.maxLength = 18;
+  input.required = true;
+  input.placeholder = 'مبلغ فیش';
+  input.setAttribute('aria-label', input.placeholder);
+  const code = node('input');
+  code.name = 'trackingCode';
+  code.dir = 'auto';
+  code.maxLength = 100;
+  code.autocomplete = 'off';
+  code.placeholder = 'کد پیگیری (اختیاری)';
+  code.setAttribute('aria-label', code.placeholder);
+  form.append(input, code, node('button', 'ثبت فیش', 'primary'));
+  bindForm(form, data => api('transfers/' + transfer.id + '/receipts', data), async () => {
+    if (mobileReceiptView.matches && form.contains(document.activeElement)) document.activeElement.blur();
+    await loadTransfers();
+    if (!mobileReceiptView.matches && selected === transfer.id) $('#detail input').focus({ preventScroll: true });
+  });
+  $('#conversation').replaceChildren(dateDivider(transfer.created), transferPreview(transfer), receipts, form);
+}
+
+const receiptDetail = $('#detail');
+const receiptViewport = window.visualViewport;
+const mobileReceiptView = window.matchMedia('(max-width: 680px)');
+let receiptViewportFrame;
+
+function updateReceiptKeyboardInset() {
+  if (!receiptViewport || receiptViewportFrame !== undefined) return;
+  receiptViewportFrame = requestAnimationFrame(() => {
+    receiptViewportFrame = undefined;
+    const previouslyOpen = receiptDetail.style.getPropertyValue('--receipt-keyboard-inset');
+    const focused = receiptDetail.contains(document.activeElement) && document.activeElement.matches('.receipt-form input');
+    const inset = document.documentElement.clientHeight - receiptViewport.height - receiptViewport.offsetTop;
+    if (!receiptDetail.hidden && mobileReceiptView.matches && (focused || previouslyOpen)
+        && inset > 100 && Math.abs(receiptViewport.scale - 1) < 0.02) {
+      receiptDetail.style.setProperty('--receipt-keyboard-inset', Math.round(inset) + 'px');
+    } else {
+      receiptDetail.style.removeProperty('--receipt-keyboard-inset');
+    }
+  });
+}
+
+receiptViewport?.addEventListener('resize', updateReceiptKeyboardInset);
+receiptViewport?.addEventListener('scroll', updateReceiptKeyboardInset);
+mobileReceiptView.addEventListener('change', updateReceiptKeyboardInset);
+receiptDetail.addEventListener('focusin', updateReceiptKeyboardInset);
+
+async function loadTransfers() {
+  transfers = await api('transfers');
+  renderList();
+  renderDetail();
+}
+
+async function loadUsers() {
+  users = await api('users');
+  renderUsers();
+}
+
+function renderUsers() {
+  const query = contactKey($('#user-search').value);
+  const matches = users.filter(user => contactKey(user.name).includes(query) || user.username.includes(query));
+  $('#user-list').replaceChildren(...matches.map(user => {
+    const row = node('li', undefined, 'person');
+    const identity = node('div', undefined, 'person-identity');
+    const admin = user.role === 'admin';
+    const avatar = node('span', Array.from(user.name)[0], 'person-avatar');
+    avatar.setAttribute('aria-hidden', 'true');
+    const name = node('strong', user.name);
+    name.dir = 'auto';
+    const username = node('bdi', user.username);
+    username.dir = 'ltr';
+    const details = node('div', undefined, 'person-name');
+    details.append(name, username);
+    identity.append(avatar, details);
+    row.append(identity, node('span', admin ? 'ادمین' : 'حسابدار', 'person-role' + (admin ? ' admin-role' : '')));
+    if (!admin) {
+      const controls = node('div', undefined, 'person-controls');
+      for (const [label, action] of [
+        ['ویرایش', () => openUserDialog('edit', user)],
+        ['تغییر رمز', () => openUserDialog('password', user)],
+        ['حذف', () => confirmAccountantDelete(user)],
+      ]) {
+        const button = node('button', label, label === 'حذف' ? 'outline danger-text' : 'outline');
+        button.type = 'button';
+        button.setAttribute('aria-label', label + ' حسابدار ' + user.name);
+        button.addEventListener('click', action);
+        controls.append(button);
+      }
+      row.append(controls);
+    }
+    return row;
+  }));
+  const empty = $('#users-empty');
+  empty.hidden = query ? matches.length > 0 : users.some(user => user.role === 'accountant');
+  empty.textContent = query ? 'حسابی با این نام پیدا نشد.' : 'هنوز حسابداری اضافه نشده است.';
+}
+
+function contactMatches(search) {
+  const query = contactKey(search);
+  return contacts.filter(contact => contactKey(contact.name).includes(query));
+}
+
+function renderContactResults(list, search, render) {
+  const results = contactMatches(search);
+  const empty = search.trim() ? 'مخاطبی پیدا نشد.' : 'هنوز مخاطبی ثبت نشده است.';
+  list.replaceChildren(...(results.length ? results.map(render) : [node('p', empty, 'contact-empty')]));
+}
+
+function renderContacts() {
+  renderContactResults($('#contact-list'), $('#contact-search').value, contact => {
+    const row = node('div', undefined, 'contact-row');
+    const name = node('strong', contact.name);
+    name.dir = 'auto';
+    const actions = node('div', undefined, 'contact-actions');
+    const edit = node('button', 'ویرایش', 'outline');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', 'ویرایش ' + contact.name);
+    edit.addEventListener('click', () => openContactForm(contact));
+    const remove = node('button', 'حذف', 'outline danger-text');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'حذف ' + contact.name);
+    remove.addEventListener('click', () => {
+      deletingContact = contact.id;
+      $('#contact-delete-message').textContent = 'مخاطب «' + contact.name + '» حذف شود؟';
+      $('#contact-delete-dialog').showModal();
+    });
+    actions.append(edit, remove);
+    row.append(name, actions);
+    return row;
+  });
+}
+
+async function loadContacts() {
+  contacts = (await api('contacts')).toSorted((first, second) => first.name.localeCompare(second.name, 'fa-IR'));
+  renderContacts();
+  for (const suggestions of partySuggestions) suggestions.refresh();
+  for (const suggestions of backupPartySuggestions) suggestions.refresh();
+}
+
+const picker = $('#contact-picker');
+const pickerSearch = $('#picker-search');
+const contactForm = $('#contact-form');
+let contactParty;
+let editingContact = null;
+let deletingContact = null;
+
+function renderContactPicker() {
+  renderContactResults($('#picker-list'), pickerSearch.value, contact => {
+    const option = node('button', contact.name, 'contact-option');
+    option.type = 'button';
+    option.dir = 'auto';
+    option.addEventListener('click', () => {
+      const input = transferForm.elements[contactParty];
+      input.value = contact.name;
+      picker.close();
+      input.focus();
+      for (const suggestions of partySuggestions) suggestions.close();
+    });
+    return option;
+  });
+}
+
+async function openContactPicker(party) {
+  contactParty = party;
+  $('#contact-picker-title').textContent = party === 'sender' ? 'انتخاب طرف اول' : 'انتخاب طرف دوم';
+  pickerSearch.value = '';
+  $('#picker-list').replaceChildren(node('p', 'در حال بارگذاری مخاطبین…', 'contact-empty'));
+  picker.showModal();
+  try {
+    await loadContacts();
+    if (picker.open) renderContactPicker();
+  } catch (issue) {
+    if (picker.open) $('#picker-list').replaceChildren(node('p', issue.message, 'form-error'));
+  }
+}
+
+function openContactForm(contact = null) {
+  editingContact = contact?.id ?? null;
+  contactForm.elements.name.value = contact?.name || '';
+  $('#contact-title').textContent = contact ? 'ویرایش مخاطب' : 'افزودن مخاطب';
+  $('#contact-dialog').showModal();
+}
+
+const transferList = $('#transfers');
+const transferForm = $('#transfer-form');
+const transferDialog = $('#transfer-dialog');
+const partySuggestions = [...transferForm.querySelectorAll('[aria-autocomplete="list"]')].map(setupPartySuggestions);
+const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-autocomplete="list"]')].map(setupPartySuggestions);
+const receiptEditForm = $('#receipt-edit-form');
+const actions = $('#transfer-actions');
+const messageSelector = '[data-transfer], [data-receipt]';
+
+function setEditableAmount(input, value) {
+  input.value = value;
+  input.pattern = value.includes('٫') ? `(?:${amountPattern}|${value})` : amountPattern;
+}
+
+function openTransferForm(transfer = null) {
+  editing = transfer?.id ?? null;
+  editingAmount = transfer ? money(transfer.amount, false) : '';
+  transferForm.reset();
+  setEditableAmount(transferForm.elements.amount, editingAmount);
+  $('#transfer-title').textContent = transfer ? 'ویرایش حواله' : 'ثبت حواله بانکی';
+  transferForm.querySelector('[type="submit"]').textContent = transfer ? 'ذخیرهٔ تغییرات' : 'ثبت حواله';
+  if (transfer) {
+    for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
+  }
+  transferDialog.showModal();
+  loadContacts().catch(() => {
+    // The full picker can retry without interrupting manual entry.
+  });
+}
+
+function setupPartySuggestions(input) {
+  const list = $('#' + input.getAttribute('aria-controls'));
+  let matches = [];
+  let active = -1;
+
+  function close() {
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  }
+
+  function choose(contact) {
+    input.value = contact.name;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    close();
+  }
+
+  function refresh() {
+    if (document.activeElement !== input || !contactKey(input.value)) {
+      close();
+      return;
+    }
+    matches = contactMatches(input.value);
+    list.replaceChildren(...matches.map(contact => {
+      const option = node('div', contact.name, 'party-option');
+      option.id = list.id + '-' + contact.id;
+      option.dir = 'auto';
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false');
+      option.addEventListener('pointerdown', event => event.preventDefault());
+      option.addEventListener('click', () => choose(contact));
+      return option;
+    }));
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    list.hidden = !matches.length;
+    input.setAttribute('aria-expanded', String(matches.length > 0));
+  }
+
+  input.addEventListener('input', refresh);
+  input.addEventListener('focus', refresh);
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' && list.hidden) refresh();
+    if (list.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      list.children[active]?.setAttribute('aria-selected', 'false');
+      active = active === -1 && direction === -1 ? matches.length - 1
+        : (active + direction + matches.length) % matches.length;
+      const option = list.children[active];
+      input.setAttribute('aria-activedescendant', option.id);
+      option.setAttribute('aria-selected', 'true');
+      option.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Enter' && active !== -1) {
+      event.preventDefault();
+      choose(matches[active]);
+    }
+  });
+  return { refresh, close };
+}
+
+function closeTransferActions(restoreFocus = false) {
+  actions.hidden = true;
+  if (restoreFocus) menuRow?.focus();
+  menuRow = null;
+}
+
+function messageAction(row) {
+  if (!row) return null;
+  if (row.dataset.receipt) {
+    const receipt = transfers.find(transfer => transfer.id === selected)?.receipts
+      .find(item => item.id === Number(row.dataset.receipt));
+    return receipt?.canEdit ? { item: receipt, label: 'فیش', resource: 'receipts' } : null;
+  }
+  const transfer = transfers.find(item => item.id === Number(row.dataset.transfer));
+  return transfer?.canEdit ? { item: transfer, label: 'حواله', resource: 'transfers' } : null;
+}
+
+function openTransferActions(row, x, y) {
+  const action = messageAction(row);
+  if (!action) return false;
+  menuRow = row;
+  $('#edit-transfer').textContent = 'ویرایش ' + action.label;
+  $('#delete-transfer').textContent = 'حذف ' + action.label;
+  actions.hidden = false;
+  actions.style.left = Math.max(4, Math.min(x, document.documentElement.clientWidth - actions.offsetWidth - 4)) + 'px';
+  actions.style.top = Math.max(4, Math.min(y, document.documentElement.clientHeight - actions.offsetHeight - 4)) + 'px';
+  $('#edit-transfer').focus({ preventScroll: true });
+  return true;
+}
+
+function clearPress() {
+  clearTimeout(press?.timer);
+  press = null;
+}
+
+$('#workspace').addEventListener('contextmenu', event => {
+  const row = event.target.closest(messageSelector);
+  if (!row) return;
+  if (!openTransferActions(row, event.clientX, event.clientY)) return;
+  event.preventDefault();
+  if (press) {
+    clearTimeout(press.timer);
+    press.long = true;
+  }
+});
+$('#workspace').addEventListener('keydown', event => {
+  const row = event.target.closest(messageSelector);
+  if (!row || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+  const bounds = row.getBoundingClientRect();
+  if (openTransferActions(row, bounds.left, bounds.bottom)) event.preventDefault();
+});
+$('#workspace').addEventListener('pointerdown', event => {
+  const row = event.target.closest(messageSelector);
+  if (!row || event.target.closest('.reaction') || event.pointerType === 'mouse' || !event.isPrimary) return;
+  suppressClickUntil = 0;
+  clearPress();
+  const { pointerId, clientX, clientY } = event;
+  press = { pointerId, clientX, clientY, timer: setTimeout(() => {
+    press.long = openTransferActions(row, clientX, clientY);
+  }, 520) };
+});
+document.addEventListener('pointermove', event => {
+  if (press?.pointerId === event.pointerId && !press.long &&
+      Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 10) clearPress();
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  document.addEventListener(type, event => {
+    if (press?.pointerId !== event.pointerId) return;
+    if (press.long) suppressClickUntil = performance.now() + 500;
+    clearPress();
+  });
+}
+document.addEventListener('pointerdown', event => {
+  if (!actions.hidden && !actions.contains(event.target)) closeTransferActions();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !actions.hidden) closeTransferActions(true);
+});
+window.addEventListener('resize', () => closeTransferActions(true));
+$('#edit-transfer').addEventListener('click', () => {
+  const row = menuRow;
+  const action = messageAction(row);
+  closeTransferActions();
+  if (!action) return;
+  row.focus();
+  if (action.resource === 'transfers') {
+    openTransferForm(action.item);
+  } else {
+    const original = money(action.item.amount, false);
+    editingReceipt = { id: action.item.id, original };
+    setEditableAmount(receiptEditForm.elements.amount, original);
+    receiptEditForm.elements.trackingCode.value = action.item.tracking_code;
+    $('#receipt-dialog').showModal();
+  }
+});
+$('#delete-transfer').addEventListener('click', () => {
+  const row = menuRow;
+  const action = messageAction(row);
+  closeTransferActions();
+  if (!action) return;
+  deleting = action;
+  const title = 'حذف ' + action.label;
+  $('#delete-title').textContent = title;
+  $('#confirm-delete').textContent = title;
+  $('#delete-description').textContent = action.resource === 'receipts'
+    ? 'این فیش از حواله پنهان می‌شود و جمع فیش‌ها دوباره محاسبه می‌شود.'
+    : 'این حواله و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.';
+  row.focus();
+  $('#delete-dialog').showModal();
+});
+
+transferList.addEventListener('click', event => {
+  const row = event.target.closest('[data-transfer]');
+  if (!row) return;
+  if (performance.now() < suppressClickUntil) return;
+  selected = Number(row.dataset.transfer);
+  renderDetail();
+  $('#back-to-ledger').focus();
+});
+const ledgerFilterMenu = $('#ledger-filter');
+$('.ledger-filter-panel').addEventListener('change', event => {
+  const filter = event.target.dataset.ledgerFilter;
+  if (!filter) return;
+  if (event.target.checked) ledgerFilters.add(filter);
+  else ledgerFilters.delete(filter);
+  renderList();
+  window.scrollTo(0, 0);
+});
+$('#ledger-filter-clear').addEventListener('click', () => {
+  ledgerFilters.clear();
+  renderList();
+  ledgerFilterMenu.querySelector('[data-ledger-filter]').focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+});
+document.addEventListener('pointerdown', event => {
+  if (ledgerFilterMenu.open && !ledgerFilterMenu.contains(event.target)) ledgerFilterMenu.open = false;
+});
+ledgerFilterMenu.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !ledgerFilterMenu.open) return;
+  event.preventDefault();
+  ledgerFilterMenu.open = false;
+  ledgerFilterMenu.querySelector('summary').focus();
+});
+$('#back-to-ledger').addEventListener('click', () => {
+  const previous = selected;
+  selected = null;
+  renderDetail();
+  if (new URLSearchParams(location.search).has('transfer')) history.replaceState(null, '', '/');
+  const row = $(`[data-transfer="${previous}"]`);
+  (row ?? $('#ledger-filter summary')).focus();
+});
+$('#new-transfer').addEventListener('click', () => openTransferForm());
+const userDialog = $('#user-dialog');
+const userForm = $('#user-form');
+const userPassword = $('#new-user-password');
+const passwordToggle = $('#show-user-password');
+let userDialogMode = 'create';
+let chosenUser = null;
+let accountantToDelete = null;
+
+function openUserDialog(mode, user = null) {
+  userDialogMode = mode;
+  chosenUser = user;
+  userForm.reset();
+  const resetPassword = mode === 'password';
+  const edit = mode === 'edit';
+  $('#user-title').textContent = resetPassword ? 'تغییر رمز حسابدار' : (edit ? 'ویرایش حسابدار' : 'افزودن حسابدار');
+  const context = $('#user-dialog-context');
+  context.hidden = !resetPassword;
+  context.textContent = resetPassword ? `حساب «${user.name}» پس از تغییر رمز باید دوباره وارد شود.` : '';
+  $('#user-name-field').hidden = resetPassword;
+  $('#user-username-field').hidden = resetPassword;
+  $('#user-password-field').hidden = edit;
+  userForm.elements.name.disabled = resetPassword;
+  userForm.elements.username.disabled = resetPassword;
+  userPassword.disabled = edit;
+  userForm.elements.name.value = edit ? user.name : '';
+  userForm.elements.username.value = edit ? user.username : '';
+  userForm.querySelector('[type="submit"]').textContent = resetPassword ? 'ذخیرهٔ رمز جدید'
+    : (edit ? 'ذخیرهٔ تغییرات' : 'ساخت حساب');
+  userDialog.showModal();
+  (resetPassword ? userPassword : userForm.elements.name).focus();
+}
+
+function confirmAccountantDelete(user) {
+  accountantToDelete = user;
+  $('#user-delete-message').textContent = `حساب «${user.name}» از فهرست حذف می‌شود و دسترسی‌اش قطع خواهد شد. حواله‌ها و فیش‌های قبلی او در دفتر می‌مانند.`;
+  $('#user-delete-dialog').showModal();
+}
+
+$('#new-user').addEventListener('click', () => openUserDialog('create'));
+$('#user-search').addEventListener('input', renderUsers);
+passwordToggle.addEventListener('click', () => {
+  const visible = userPassword.type === 'password';
+  userPassword.type = visible ? 'text' : 'password';
+  passwordToggle.textContent = visible ? 'پنهان‌کردن' : 'نمایش رمز';
+});
+userDialog.addEventListener('close', () => {
+  userForm.reset();
+  userPassword.type = 'password';
+  passwordToggle.textContent = 'نمایش رمز';
+});
+$('#daily-search').addEventListener('input', renderDaily);
+const backup = createBackup({
+  readTransfers: () => api('transfers'),
+  restore: data => api('backup/import', data),
+  transferPreview,
+  node, money, number, dayKey, solarDate, time, weekday,
+});
+const reportCalendar = setupSolarCalendar({
+  todayKey: () => dayKey.format(new Date()),
+  formatDay: date => solarDate.format(date),
+  onChange: field => {
+    if (field.closest('#backup')) backup.render();
+    else filterReportDays();
+  },
+});
+$('#report-date-clear').addEventListener('click', () => {
+  reportCalendar.clear($('#reports'));
+  filterReportDays();
+  $('#report-date-from').focus();
+});
+$('#backup-clear').addEventListener('click', () => {
+  reportCalendar.clear($('#backup'));
+  backup.clear();
+  $('#backup-date-from').focus();
+});
+if (location.pathname === '/reports') {
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && !$('#workspace').hidden) loadDaily().catch(error => notify(error.message));
+  });
+  setInterval(() => {
+    if (!$('#workspace').hidden && dayKey.format(new Date()) !== shownDay) {
+      renderDaily();
+      loadDaily().catch(error => notify(error.message));
+    }
+  }, 30000);
+}
+$('#new-contact').addEventListener('click', () => openContactForm());
+$('#contact-search').addEventListener('input', renderContacts);
+pickerSearch.addEventListener('input', renderContactPicker);
+transferDialog.addEventListener('close', () => {
+  for (const suggestions of partySuggestions) suggestions.close();
+});
+for (const button of transferForm.querySelectorAll('[data-pick-contact]')) {
+  button.addEventListener('click', () => openContactPicker(button.dataset.pickContact));
+}
+for (const button of document.querySelectorAll('dialog .close')) {
+  button.addEventListener('click', () => button.closest('dialog').close());
+}
+async function logout() {
+  try {
+    await api('logout', {});
+    location.replace('/');
+  } catch (error) { notify(error.message); }
+}
+$('#logout').addEventListener('click', logout);
+$('#shop-logout').addEventListener('click', logout);
+$('#new-shop').addEventListener('click', () => {
+  $('#shop-form').reset();
+  $('#shop-dialog').showModal();
+});
+bindForm($('#shop-form'), data => api('shops', data), async () => {
+  await loadShops();
+  notify('مغازه و حساب ادمین ساخته شد.');
+  $('#new-shop').focus();
+});
+bindForm($('#login-form'), data => api('login', data), showWorkspace);
+bindForm(transferForm, data => {
+  if (editing === null) return api('transfers', data);
+  if (data.amount === editingAmount) delete data.amount;
+  return api('transfers/' + editing, data, 'PATCH');
+}, async () => {
+  const created = editing === null;
+  await loadTransfers();
+  if (created) scrollToLatestTransfer();
+});
+bindForm(receiptEditForm, data => {
+  if (data.amount === editingReceipt.original) delete data.amount;
+  return api('receipts/' + editingReceipt.id, data, 'PATCH');
+}, async ({ id }) => {
+  await loadTransfers();
+  $(`[data-receipt="${id}"]`)?.focus();
+});
+bindForm($('#delete-form'), () => api(deleting.resource + '/' + deleting.item.id, {}, 'DELETE'), async () => {
+  await loadTransfers();
+  (deleting.resource === 'receipts' ? $('.receipt-form input') : $('#new-transfer'))?.focus();
+});
+bindForm(userForm, async data => {
+  const mode = userDialogMode;
+  if (mode === 'create') await api('users', data);
+  if (mode === 'edit') await api('users/' + chosenUser.id, data, 'PATCH');
+  if (mode === 'password') await api('users/' + chosenUser.id + '/password', data);
+  return mode;
+}, async mode => {
+  $('#user-search').value = '';
+  notify({ create: 'حساب حسابدار ساخته شد.', edit: 'تغییرات حسابدار ذخیره شد.', password: 'رمز حسابدار تغییر کرد.' }[mode]);
+  await loadUsers();
+  $('#user-search').focus();
+});
+bindForm($('#user-delete-form'), () => api('users/' + accountantToDelete.id, {}, 'DELETE'), async () => {
+  notify('حساب حسابدار حذف شد.');
+  await loadUsers();
+  $('#user-search').focus();
+});
+bindForm(contactForm, data => editingContact === null ? api('contacts', data)
+  : api('contacts/' + editingContact, data, 'PATCH'), async () => {
+  $('#contact-search').value = '';
+  await loadContacts();
+  $('#contact-search').focus();
+});
+bindForm($('#contact-delete-form'), () => api('contacts/' + deletingContact, {}, 'DELETE'), async () => {
+  await loadContacts();
+  $('#contact-search').focus();
+});
+const chat = createChat(api);
+api('me').then(showWorkspace).catch(error => {
+  showLogin();
+  if (error.status !== 401) notify(error.message);
+});
+
+const revision = $('meta[name="checkbot-revision"]')?.content;
+if (revision) {
+  async function checkForChanges() {
+    try {
+      const response = await fetch('/__revision', { signal: AbortSignal.timeout(2000) });
+      if (response.ok && await response.text() !== revision) {
+        location.reload();
+        return;
+      }
+    } catch {
+      // The development server can briefly be offline while restarting.
+    }
+    setTimeout(checkForChanges, 1000);
+  }
+  setTimeout(checkForChanges, 1000);
+}

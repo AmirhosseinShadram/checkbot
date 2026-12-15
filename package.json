@@ -1,0 +1,12 @@
+{
+  "name": "checkbot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch-path=public --watch-path=server.mjs server.mjs --dev",
+    "test": "node --test"
+  }
+}

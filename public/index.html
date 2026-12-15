@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>چک‌بات | دفتر حواله</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <section class="login-card">
+      <div class="brand"><span class="mark" aria-hidden="true">✓</span><div><strong>چک‌بات</strong><small>دفتر حواله</small></div></div>
+      <h1>ورود به چک‌بات</h1>
+      <form id="login-form">
+        <label>نام کاربری<input name="username" dir="ltr" autocomplete="username" maxlength="40" required></label>
+        <label>رمز عبور<input name="password" type="password" dir="ltr" autocomplete="current-password" maxlength="128" required></label>
+        <button class="primary">ورود به دفتر حواله</button>
+      </form>
+    </section>
+  </main>
+  <div id="workspace" hidden>
+    <nav class="workspace-nav" aria-label="بخش‌های چک‌بات">
+      <a class="brand nav-brand" href="/"><span class="mark" aria-hidden="true">✓</span><strong>چک‌بات</strong></a>
+      <ul class="nav-links">
+        <li><a href="/">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M3.5 8h16m-4-4 4 4-4 4m5 4h-16m4-4-4 4 4 4"/>
+          </svg>
+          <span>حواله‌ها</span>
+        </a></li>
+        <li><a href="/reports">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="4" y="5" width="16" height="16" rx="3"/>
+            <path d="M8 3v4m8-4v4M4 10h16m-5 3H9l3 2.5L9 18h6"/>
+          </svg>
+          <span>جمع روز</span>
+        </a></li>
+        <li><a href="/backup">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/>
+          </svg>
+          <span>بک‌آپ</span>
+        </a></li>
+        <li><a href="/section-5">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 4v16h16m-12-4v-3m5 3V9m5 7V5"/>
+          </svg>
+          <span>گزارش</span>
+        </a></li>
+        <li><a href="/settings">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="m10 3-.6 2.2-2 .9-2-.8-2 3.4 1.6 1.5v2.4l-1.6 1.6 2 3.4 2.1-.6 2 .9.6 2.1h4l.6-2.1 2-.9 2.1.6 2-3.4-1.6-1.6v-2.4l1.6-1.5-2-3.4-2 .8-2-.9L14 3z"/>
+            <circle cx="12" cy="11.5" r="2.6"/>
+          </svg>
+          <span>تنظیمات</span>
+        </a></li>
+      </ul>
+    </nav>
+    <a id="chat-launch" class="chat-launch" href="/chat" hidden>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20.5 11.5a7.6 7.6 0 0 1-8 7.5H5l1.2-3A7.2 7.2 0 0 1 4.5 11.5a8 8 0 0 1 16 0ZM8.5 10.5h8m-8 3h5"/>
+      </svg>
+      <span>گفت‌وگو</span><bdi id="chat-unread" class="chat-unread" aria-hidden="true" hidden></bdi>
+    </a>
+    <main id="chat" class="chat-page" hidden>
+      <header class="chat-header">
+        <a class="order-back" href="/" aria-label="بازگشت به حواله‌ها">→</a>
+        <h1>گفت‌وگوی تیم</h1>
+        <button id="chat-new" type="button" class="outline" hidden>پیام‌های تازه</button>
+      </header>
+      <div id="chat-log" class="chat-log" tabindex="0" aria-label="گفت‌وگوی تیم">
+        <button id="chat-older" type="button" class="outline" hidden>پیام‌های قبلی</button>
+        <p id="chat-empty" class="user-empty" hidden>هنوز پیامی در گفتگو نیست.</p>
+        <div id="chat-messages" class="chat-messages" role="log" aria-label="پیام‌ها"></div>
+      </div>
+      <form id="chat-form" class="chat-compose">
+        <textarea id="chat-text" name="message" rows="2" maxlength="2000" required placeholder="پیام بنویسید" aria-label="متن پیام"></textarea>
+        <button type="submit" class="primary">ارسال</button>
+        <p id="chat-error" class="form-error" role="alert" hidden></p>
+      </form>
+    </main>
+    <main id="ledger" aria-label="حواله‌ها">
+      <p id="ledger-filter-empty" role="status" hidden>حواله‌ای با این وضعیت پیدا نشد.</p>
+      <div id="transfers"></div>
+      <details id="ledger-filter" class="ledger-filter">
+        <summary class="outline" aria-label="فیلتر حواله‌ها" title="فیلتر حواله‌ها">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M3.5 5.5h17l-6.5 7v5.3l-4 2v-7.3z"/>
+          </svg>
+        </summary>
+        <div class="ledger-filter-panel" role="group" aria-labelledby="ledger-filter-heading">
+          <div class="ledger-filter-heading">
+            <strong id="ledger-filter-heading">وضعیت حواله‌ها</strong>
+            <span id="ledger-filter-count" hidden></span>
+          </div>
+          <label class="ledger-filter-option">
+            <span><strong id="ledger-shortage-label">کسری</strong><small id="ledger-shortage-hint">حواله بسته شده و مبلغ واریزی کمتر است</small></span>
+            <input type="checkbox" data-ledger-filter="shortage" aria-labelledby="ledger-shortage-label" aria-describedby="ledger-shortage-hint" aria-controls="transfers">
+          </label>
+          <label class="ledger-filter-option">
+            <span><strong id="ledger-excess-label">اضافه‌واریزی</strong><small id="ledger-excess-hint">مبلغ واریزی بیشتر از مبلغ حواله است</small></span>
+            <input type="checkbox" data-ledger-filter="excess" aria-labelledby="ledger-excess-label" aria-describedby="ledger-excess-hint" aria-controls="transfers">
+          </label>
+          <label class="ledger-filter-option">
+            <span><strong id="ledger-closed-label">دیگه فیش نمیاد</strong><small id="ledger-closed-hint">همهٔ حواله‌هایی که قلب قرمز دارند</small></span>
+            <input type="checkbox" data-ledger-filter="closed" aria-labelledby="ledger-closed-label" aria-describedby="ledger-closed-hint" aria-controls="transfers">
+          </label>
+          <button id="ledger-filter-clear" class="outline" type="button" hidden>پاک‌کردن فیلترها</button>
+        </div>
+      </details>
+      <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله">+</button>
+    </main>
+    <main id="contacts" class="settings" hidden>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
+      <header><h1>مخاطبین</h1><button id="new-contact" class="primary" type="button">＋ افزودن مخاطب</button></header>
+      <input id="contact-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجوی مخاطبین">
+      <div id="contact-list" class="contact-list"></div>
+    </main>
+    <main id="detail" aria-label="فیش‌های حواله" hidden>
+      <header class="thread-header">
+        <button id="back-to-ledger" class="back" type="button" aria-label="بازگشت به حواله‌ها">←</button>
+        <h1>فیش‌های حواله</h1>
+      </header>
+      <div id="conversation"></div>
+    </main>
+    <main id="shops" class="settings user-management" hidden>
+      <header class="users-header">
+        <h1>مدیریت مغازه‌ها</h1>
+        <div class="settings-actions">
+          <button id="new-shop" class="primary" type="button">افزودن مغازه و ادمین</button>
+          <button id="shop-logout" class="outline" type="button">خروج از حساب</button>
+        </div>
+      </header>
+      <ul id="shop-list" class="user-list" aria-label="مغازه‌ها و ادمین‌ها"></ul>
+      <p id="shops-empty" class="user-empty" role="status" hidden>هنوز مغازه‌ای ثبت نشده است.</p>
+    </main>
+    <main id="users" class="settings user-management" hidden>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
+      <header class="users-header">
+        <h1>مدیریت کاربران</h1>
+        <button id="new-user" class="primary" type="button" hidden><span aria-hidden="true">＋</span> افزودن حسابدار</button>
+      </header>
+      <p id="users-denied" class="user-empty" hidden>مدیریت کاربران فقط در دسترس ادمین است.</p>
+      <div id="users-directory" hidden>
+        <input id="user-search" type="search" placeholder="جست‌وجوی نام یا نام کاربری" aria-label="جست‌وجوی کاربران">
+        <ul id="user-list" class="user-list" role="list" aria-label="حساب‌های کاربری"></ul>
+        <p id="users-empty" class="user-empty" role="status" hidden></p>
+      </div>
+    </main>
+    <main id="settings" class="settings" hidden>
+      <header><h1>تنظیمات</h1><span id="settings-shop-name" class="person-role" hidden></span></header>
+      <fieldset class="appearance">
+        <legend>ظاهر برنامه</legend>
+        <label><span aria-hidden="true">☀</span> روز<input type="radio" name="appearance" value="day"></label>
+        <label><span aria-hidden="true">☾</span> شب<input type="radio" name="appearance" value="night" checked></label>
+      </fieldset>
+      <fieldset class="appearance text-size">
+        <legend>اندازهٔ فونت</legend>
+        <label>کوچک<input type="radio" name="text-size" value="small"></label>
+        <label>متوسط<input type="radio" name="text-size" value="medium" checked></label>
+        <label>بزرگ<input type="radio" name="text-size" value="large"></label>
+      </fieldset>
+      <div class="settings-actions">
+        <a class="outline" href="/contacts">مخاطبین</a>
+        <a id="manage-users" class="outline" href="/users" hidden>مدیریت کاربران</a>
+        <a class="outline" href="/settings/app-order">سفارش اپ اختصاصی</a>
+        <button id="logout" class="outline" type="button">خروج از حساب</button>
+      </div>
+    </main>
+    <main id="backup" class="settings backup-page" hidden>
+      <header><h1>بک‌آپ حواله و فیش</h1><div class="settings-actions">
+        <button id="backup-import" class="outline" type="button">وارد کردن فایل HTML</button>
+        <button id="backup-export" class="outline" type="button" disabled>دانلود نتایج HTML</button>
+        <button id="backup-export-today" class="primary" type="button">بک‌آپ امروز</button>
+      </div></header>
+      <p id="backup-today-status" class="user-empty" role="status" hidden></p>
+      <p id="backup-import-result" class="user-empty" role="status" hidden></p>
+      <div id="backup-filters" class="backup-filters" role="group" aria-label="فیلترهای بک‌آپ">
+        <fieldset class="backup-filter-group backup-date-group">
+          <legend>تاریخ ثبت حواله</legend>
+          <div class="backup-filter-fields">
+            <div class="report-date-field">
+              <span id="backup-from-label">از تاریخ</span>
+              <button id="backup-date-from" class="outline" type="button" data-calendar-bound="تاریخ شروع" aria-labelledby="backup-from-label backup-from-value" aria-haspopup="dialog"><bdi id="backup-from-value">انتخاب تاریخ</bdi></button>
+            </div>
+            <div class="report-date-field">
+              <span id="backup-to-label">تا تاریخ</span>
+              <button id="backup-date-to" class="outline" type="button" data-calendar-bound="تاریخ پایان" aria-labelledby="backup-to-label backup-to-value" aria-haspopup="dialog"><bdi id="backup-to-value">انتخاب تاریخ</bdi></button>
+            </div>
+          </div>
+        </fieldset>
+        <fieldset class="backup-filter-group">
+          <legend>مشخصات حواله</legend>
+          <div class="backup-filter-fields">
+            <div class="backup-party-field">
+              <label>نام طرف اول<input type="search" name="sender" maxlength="100" placeholder="جست‌وجوی مخاطب" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-sender-suggestions"></label>
+              <div id="backup-sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد نام طرف اول" hidden></div>
+            </div>
+            <div class="backup-party-field">
+              <label>نام طرف دوم<input type="search" name="recipient" maxlength="100" placeholder="جست‌وجوی مخاطب" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-recipient-suggestions"></label>
+              <div id="backup-recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد نام طرف دوم" hidden></div>
+            </div>
+            <label>شرح حواله<input type="search" name="description" maxlength="250"></label>
+            <label>مبلغ حواله<input type="search" name="transferAmount" inputmode="decimal" maxlength="40"></label>
+          </div>
+        </fieldset>
+        <fieldset class="backup-filter-group">
+          <legend>مشخصات فیش</legend>
+          <div class="backup-filter-fields backup-receipt-filters">
+            <label>کد پیگیری فیش<input type="search" name="trackingCode" maxlength="100"></label>
+            <label>مبلغ فیش<input type="search" name="receiptAmount" inputmode="decimal" maxlength="40"></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="backup-results-heading">
+        <p id="backup-status" role="status"></p>
+        <button id="backup-clear" class="outline" type="button" disabled>پاک‌کردن فیلترها</button>
+      </div>
+      <div id="backup-results" class="backup-results"></div>
+    </main>
+    <main id="daily" class="settings daily" hidden>
+      <header><h1>جمع روز</h1><time id="daily-date" class="daily-date" lang="en" dir="ltr"></time></header>
+      <label for="daily-search">جست‌وجوی شرح حواله
+        <input id="daily-search" type="search" placeholder="شرح حواله را بنویسید">
+      </label>
+      <div id="daily-summary" class="daily-summary" aria-live="polite" hidden>
+        <div class="daily-total"><span>مبلغ کل حواله‌ها</span><bdi id="daily-expected">۰</bdi></div>
+        <div class="daily-total"><span>جمع واریزی‌ها</span><bdi id="daily-paid">۰</bdi></div>
+        <div id="daily-difference" hidden><span id="daily-difference-label"></span><bdi id="daily-difference-amount"></bdi></div>
+      </div>
+      <div id="daily-results" class="daily-results"></div>
+    </main>
+    <main id="reports" class="settings reports-page" hidden>
+      <header><h1>گزارش حواله‌ها</h1></header>
+      <div class="report-filter" role="group" aria-label="فیلتر تاریخ گزارش">
+        <div class="report-date-field">
+          <span id="report-from-label">از تاریخ</span>
+          <button id="report-date-from" class="outline" type="button" data-calendar-bound="تاریخ شروع" aria-labelledby="report-from-label report-from-value" aria-haspopup="dialog"><bdi id="report-from-value">انتخاب تاریخ</bdi></button>
+        </div>
+        <div class="report-date-field">
+          <span id="report-to-label">تا تاریخ</span>
+          <button id="report-date-to" class="outline" type="button" data-calendar-bound="تاریخ پایان" aria-labelledby="report-to-label report-to-value" aria-haspopup="dialog"><bdi id="report-to-value">انتخاب تاریخ</bdi></button>
+        </div>
+        <button id="report-date-clear" class="outline" type="button" disabled>پاک‌کردن فیلتر</button>
+      </div>
+      <p id="report-date-status" class="user-empty" role="status" hidden></p>
+      <div id="report-days" class="report-days"></div>
+    </main>
+    <main id="app-order" class="app-order" hidden>
+      <header class="order-header">
+        <a class="order-back" href="/settings" aria-label="بازگشت به تنظیمات">→</a>
+        <h1>سفارش اپ اختصاصی</h1>
+        <span class="order-headset" aria-hidden="true"></span>
+      </header>
+      <div class="order-content">
+        <section class="order-card" aria-labelledby="order-credit">
+          <h2 id="order-credit">ساخته شده توسط <bdi>Amirsh</bdi></h2>
+          <p>اگر برای کسب‌وکارتان ایده‌ای دارید یا می‌خواهید کارهای روزانه ساده‌تر شوند، می‌توانید یک اپ اختصاصی متناسب با نیازتان سفارش دهید.</p>
+          <p>برای هماهنگی ساخت اپ با شمارهٔ <bdi class="order-number" dir="ltr">۰۹۱۲۳۳۹۹۷۲۹</bdi> تماس بگیرید.</p>
+        </section>
+        <a class="order-call" href="tel:+989123399729"><span class="order-headset" aria-hidden="true"></span>تماس برای سفارش</a>
+      </div>
+    </main>
+  </div>
+  <dialog id="backup-import-dialog" aria-labelledby="backup-import-title">
+    <header><h2 id="backup-import-title">وارد کردن بک‌آپ چک‌بات</h2><button class="close" type="button" aria-label="بستن">×</button></header>
+    <form id="backup-import-form">
+      <label>فایل بک‌آپ HTML<input id="backup-import-file" type="file" accept=".html,.htm,text/html" required></label>
+      <p>حواله‌ها و فیش‌های موجود حفظ می‌شوند و موارد جاافتاده یا حذف‌شده از فایل برمی‌گردند.</p>
+      <p id="backup-import-preview" role="status" hidden></p>
+      <p id="backup-import-error" class="form-error" role="alert" hidden></p>
+      <button id="backup-import-submit" class="primary" type="submit" disabled>وارد کردن</button>
+    </form>
+  </dialog>
+  <dialog id="report-calendar" aria-labelledby="report-calendar-title">
+    <header><h2 id="report-calendar-title">انتخاب تاریخ شمسی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <div class="calendar-month">
+      <button id="report-calendar-prev" class="outline" type="button" aria-label="ماه قبل">›</button>
+      <select id="report-calendar-month" aria-label="ماه شمسی"></select>
+      <select id="report-calendar-year" aria-label="سال شمسی"></select>
+      <button id="report-calendar-next" class="outline" type="button" aria-label="ماه بعد">‹</button>
+    </div>
+    <div class="calendar-grid calendar-weekdays" aria-hidden="true"><span>ش</span><span>ی</span><span>د</span><span>س</span><span>چ</span><span>پ</span><span>ج</span></div>
+    <div id="report-calendar-days" class="calendar-grid" role="group" aria-label="روزهای ماه شمسی"></div>
+    <div class="calendar-actions">
+      <button id="report-calendar-today" class="outline" type="button">امروز</button>
+      <button id="report-calendar-remove" class="outline" type="button">حذف تاریخ</button>
+    </div>
+  </dialog>
+  <dialog id="transfer-dialog" aria-labelledby="transfer-title">
+    <header><h2 id="transfer-title">ثبت حواله بانکی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="transfer-form">
+      <label>مبلغ حواله<input name="amount" inputmode="numeric" pattern="[0-9۰-۹٠-٩]{1,18}" placeholder="مثلاً ۴۰۰۰" title="فقط رقم، بدون اعشار و جداکننده" maxlength="40" required></label>
+      <div class="party-field">
+        <label>طرف اول<input name="sender" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sender-suggestions" required></label>
+        <button class="outline" type="button" data-pick-contact="sender" aria-label="انتخاب طرف اول از مخاطبین">انتخاب مخاطب</button>
+        <div id="sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف اول" hidden></div>
+      </div>
+      <label>شرح حواله (اختیاری)<input name="description" maxlength="250"></label>
+      <div class="party-field">
+        <label>طرف دوم<input name="recipient" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="recipient-suggestions" required></label>
+        <button class="outline" type="button" data-pick-contact="recipient" aria-label="انتخاب طرف دوم از مخاطبین">انتخاب مخاطب</button>
+        <div id="recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف دوم" hidden></div>
+      </div>
+      <button class="primary" type="submit">ثبت حواله</button>
+    </form>
+  </dialog>
+  <dialog id="shop-dialog" aria-labelledby="shop-dialog-title">
+    <header><h2 id="shop-dialog-title">افزودن مغازه و ادمین</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="shop-form">
+      <label>نام مغازه<input name="shopName" maxlength="100" required></label>
+      <label>نام ادمین<input name="name" maxlength="100" required></label>
+      <label>نام کاربری ادمین<input name="username" dir="ltr" autocomplete="off" minlength="3" maxlength="40" pattern="[a-zA-Z0-9._\-]{3,40}" required></label>
+      <label>رمز عبور ادمین<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="12" maxlength="128" required><small>حداقل ۱۲ نویسه</small></label>
+      <button class="primary" type="submit">ساخت مغازه و ادمین</button>
+    </form>
+  </dialog>
+  <dialog id="contact-picker" aria-labelledby="contact-picker-title">
+    <header><h2 id="contact-picker-title">انتخاب مخاطب</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <input id="picker-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجو در فهرست مخاطبین" autofocus>
+    <div id="picker-list" class="contact-list"></div>
+  </dialog>
+  <dialog id="contact-dialog" aria-labelledby="contact-title">
+    <header><h2 id="contact-title">افزودن مخاطب</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="contact-form">
+      <label>نام مخاطب<input name="name" maxlength="100" required autofocus></label>
+      <button class="primary">ذخیرهٔ مخاطب</button>
+    </form>
+  </dialog>
+  <dialog id="contact-delete-dialog" aria-labelledby="contact-delete-title">
+    <header><h2 id="contact-delete-title">حذف مخاطب</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="contact-delete-form">
+      <p id="contact-delete-message"></p>
+      <button class="danger">حذف مخاطب</button>
+    </form>
+  </dialog>
+  <dialog id="receipt-dialog" aria-labelledby="receipt-title">
+    <header><h2 id="receipt-title">ویرایش فیش</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="receipt-edit-form">
+      <label>مبلغ فیش<input name="amount" inputmode="numeric" pattern="[0-9۰-۹٠-٩]{1,18}" title="فقط رقم، بدون اعشار و جداکننده" maxlength="40" required></label>
+      <label>کد پیگیری (اختیاری)<input name="trackingCode" dir="ltr" maxlength="100" autocomplete="off"></label>
+      <button class="primary">ذخیرهٔ تغییرات</button>
+    </form>
+  </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
+    <header><h2 id="delete-title">حذف حواله</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="delete-form">
+      <p id="delete-description">این حواله و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.</p>
+      <button id="confirm-delete" class="danger">حذف حواله</button>
+    </form>
+  </dialog>
+  <dialog id="user-dialog" aria-labelledby="user-title">
+    <header><h2 id="user-title">افزودن حسابدار</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <p id="user-dialog-context" class="user-dialog-context" hidden></p>
+    <form id="user-form">
+      <label id="user-name-field">نام نمایشی<input name="name" dir="auto" maxlength="100" required></label>
+      <label id="user-username-field">نام کاربری<input name="username" dir="ltr" autocomplete="off" maxlength="40" pattern="[a-zA-Z0-9._\-]{3,40}" aria-describedby="username-hint" required>
+        <small id="username-hint">۳ تا ۴۰ نویسه با حروف انگلیسی، عدد یا نشانه‌های <bdi dir="ltr">. _ -</bdi></small>
+      </label>
+      <div id="user-password-field" class="user-password-field">
+        <label for="new-user-password">رمز عبور</label>
+        <div class="user-password-input">
+          <input id="new-user-password" name="password" dir="ltr" type="password" autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="password-hint" required>
+          <button id="show-user-password" class="outline" type="button" aria-controls="new-user-password">نمایش رمز</button>
+        </div>
+        <small id="password-hint">حداقل ۱۲ نویسه</small>
+      </div>
+      <button class="primary" type="submit">ساخت حساب</button>
+    </form>
+  </dialog>
+  <dialog id="user-delete-dialog" aria-labelledby="user-delete-title" aria-describedby="user-delete-message">
+    <header><h2 id="user-delete-title">حذف حسابدار</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <form id="user-delete-form">
+      <p id="user-delete-message"></p>
+      <button class="danger" type="submit">حذف حسابدار</button>
+    </form>
+  </dialog>
+  <div id="transfer-actions" class="transfer-actions" hidden>
+    <button id="edit-transfer" type="button">ویرایش حواله</button>
+    <button id="delete-transfer" class="danger-text" type="button">حذف حواله</button>
+  </div>
+  <p id="status" role="status" hidden></p>
+</body>
+</html>
