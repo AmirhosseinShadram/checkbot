@@ -294,13 +294,13 @@
     <form id="transfer-form">
       <label>مبلغ حواله<input name="amount" inputmode="numeric" pattern="[0-9۰-۹٠-٩]{1,18}" placeholder="مثلاً ۴۰۰۰" title="فقط رقم، بدون اعشار و جداکننده" maxlength="40" required></label>
       <div class="party-field">
-        <label>طرف اول<input name="sender" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sender-suggestions" required></label>
+        <label>طرف اول (بستانکار)<input name="sender" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sender-suggestions" required></label>
         <button class="outline" type="button" data-pick-contact="sender" aria-label="انتخاب طرف اول از مخاطبین">انتخاب مخاطب</button>
         <div id="sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف اول" hidden></div>
       </div>
-      <label>شرح حواله (اختیاری)<input name="description" maxlength="250"></label>
+      <label>شرح حواله (اسم حساب، اختیاری)<input name="description" maxlength="250"></label>
       <div class="party-field">
-        <label>طرف دوم<input name="recipient" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="recipient-suggestions" required></label>
+        <label>طرف دوم (بدهکار)<input name="recipient" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="recipient-suggestions" required></label>
         <button class="outline" type="button" data-pick-contact="recipient" aria-label="انتخاب طرف دوم از مخاطبین">انتخاب مخاطب</button>
         <div id="recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف دوم" hidden></div>
       </div>
