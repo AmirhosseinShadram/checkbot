@@ -546,8 +546,8 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     render();
   }
   return {
-    async load() {
-      transfers = await readTransfers();
+    async load(signal) {
+      transfers = await readTransfers(signal);
       loaded = true;
       render();
     },

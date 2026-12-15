@@ -194,6 +194,10 @@ export function createChat(api) {
       stop();
       session = { userId: user.id, inChat, newest: 0, oldest: 0, readThrough: 0, unread: 0 };
       page.hidden = !inChat;
+      if (inChat) {
+        empty.textContent = 'در حال دریافت پیام‌ها…';
+        empty.hidden = false;
+      }
       launch.hidden = inChat;
       find('workspace').classList.toggle('has-chat-launch', !inChat);
       refresh();

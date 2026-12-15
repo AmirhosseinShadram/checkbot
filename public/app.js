@@ -33,6 +33,23 @@ let press = null;
 let suppressClickUntil = 0;
 let messageTimer;
 let sessionGeneration = 0;
+let workspaceUser = null;
+let workspacePath = null;
+let navigation = null;
+
+const workspace = $('#workspace');
+const screens = [...workspace.querySelectorAll(':scope > main')];
+const routes = new Map([
+  ['/', 'ledger'],
+  ['/reports', 'daily'],
+  ['/backup', 'backup'],
+  ['/section-5', 'reports'],
+  ['/settings', 'settings'],
+  ['/users', 'users'],
+  ['/contacts', 'contacts'],
+  ['/settings/app-order', 'app-order'],
+  ['/chat', 'chat'],
+]);
 
 function money(value, grouped = true) {
   const amount = BigInt(value);
@@ -50,13 +67,14 @@ function notify(message) {
   messageTimer = setTimeout(() => { bar.hidden = true; }, 5500);
 }
 
-async function api(path, data, method = 'POST') {
+async function api(path, data, method = 'POST', signal) {
   const generation = sessionGeneration;
   const options = data === undefined ? {} : {
     method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   };
-  const response = await fetch('/api/' + path, options);
+  const response = await fetch('/api/' + path, { ...options, signal });
   const result = await response.json();
+  signal?.throwIfAborted();
   if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError');
   if (!response.ok) {
     if (response.status === 401 && path !== 'login') showLogin();
@@ -64,6 +82,8 @@ async function api(path, data, method = 'POST') {
   }
   return result;
 }
+
+const getPageData = (path, signal) => api(path, undefined, 'GET', signal);
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -99,6 +119,11 @@ function bindForm(form, save, refresh) {
 
 function showLogin() {
   sessionGeneration++;
+  navigation?.abort();
+  navigation = null;
+  workspaceUser = null;
+  workspacePath = null;
+  workspace.classList.remove('navigating');
   chat.stop();
   reportCalendar.clear($('#backup'));
   backup.reset();
@@ -132,65 +157,132 @@ function showLogin() {
 }
 
 async function showWorkspace(user) {
-  const path = location.pathname;
+  workspaceUser = user;
+  workspacePath = null;
   const admin = user.role === 'admin';
   const superadmin = user.role === 'superadmin';
-  $('#workspace').classList.toggle('superadmin-workspace', superadmin);
+  workspace.classList.toggle('superadmin-workspace', superadmin);
   $('.workspace-nav').hidden = superadmin;
   $('#login').hidden = true;
-  $('#workspace').hidden = false;
   if (superadmin) {
-    if (path !== '/shops') history.replaceState(null, '', '/shops');
+    if (location.pathname !== '/shops') history.replaceState(null, '', '/shops');
     chat.stop();
-    $('#workspace').classList.remove('has-chat-launch');
-    for (const screen of document.querySelectorAll('#workspace > main')) screen.hidden = screen.id !== 'shops';
+    workspace.classList.remove('has-chat-launch');
+    for (const screen of screens) screen.hidden = screen.id !== 'shops';
+    workspace.hidden = false;
     await loadShops().catch(error => notify(error.message));
     return;
   }
-  if (path === '/shops') {
-    location.replace('/');
-    return;
-  }
-  $('#shops').hidden = true;
+  if (!routes.has(location.pathname)) history.replaceState(null, '', '/');
   const shopName = $('#settings-shop-name');
   shopName.textContent = user.shop_name || '';
   shopName.hidden = !user.shop_name;
-  const settingsPage = ['/users', '/contacts', '/settings/app-order'].includes(path);
-  const activeSection = $('.nav-links a[href="' + (settingsPage ? '/settings' : path) + '"]');
-  activeSection?.setAttribute('aria-current', 'page');
-  chat.start(user, path === '/chat');
-  $('#ledger').hidden = path !== '/';
-  $('#detail').hidden = true;
-  $('#users').hidden = path !== '/users';
-  $('#settings').hidden = path !== '/settings';
-  $('#contacts').hidden = path !== '/contacts';
-  $('#backup').hidden = path !== '/backup';
-  $('#daily').hidden = path !== '/reports';
-  $('#app-order').hidden = path !== '/settings/app-order';
-  $('#reports').hidden = path !== '/section-5';
   $('#manage-users').hidden = !admin;
   $('#new-user').hidden = !admin;
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
-  if (path === '/users' && admin) await loadUsers().catch(error => notify(error.message));
-  if (path === '/contacts') await loadContacts();
-  if (path === '/backup') {
-    await Promise.all([backup.load(), loadContacts().catch(error => notify(error.message))]);
+  await navigateWorkspace(new URL(location.href), 'initial');
+}
+
+function loadWorkspacePage(path, signal) {
+  switch (path) {
+    case '/': return loadTransfers(signal);
+    case '/users': return workspaceUser.role === 'admin' && loadUsers(signal);
+    case '/contacts': return loadContacts(signal);
+    case '/backup':
+      return Promise.all([backup.load(signal), loadContacts(signal).catch(error => {
+        if (!signal.aborted) notify(error.message);
+      })]);
+    case '/reports': return loadDaily(signal);
+    case '/section-5': return loadReports(signal);
   }
-  if (path === '/reports') await loadDaily();
-  if (path === '/section-5') await loadReports();
+}
+
+function showWorkspacePage(url, mode) {
+  const path = url.pathname;
+  const previous = workspacePath;
+  workspacePath = path;
+  closeTransferActions();
+  $('#ledger-filter').open = false;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  const settingsPage = ['/users', '/contacts', '/settings/app-order'].includes(path);
+  for (const link of workspace.querySelectorAll('.nav-links a')) {
+    if (link.pathname === (settingsPage ? '/settings' : path)) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  const screen = document.getElementById(routes.get(path));
+  for (const main of screens) {
+    main.hidden = main !== screen;
+    main.classList.remove('screen-enter');
+  }
+  if (!previous || (previous === '/chat') !== (path === '/chat')) {
+    chat.start(workspaceUser, path === '/chat');
+  }
+  workspace.hidden = false;
   if (path === '/') {
-    await loadTransfers();
-    const transferId = Number(new URLSearchParams(location.search).get('transfer'));
-    if (transfers.some(transfer => transfer.id === transferId)) {
-      selected = transferId;
-      renderDetail();
-      $('#back-to-ledger').focus();
-    } else {
-      scrollToLatestTransfer();
+    const id = Number(url.searchParams.get('transfer'));
+    selected = transfers.some(transfer => transfer.id === id) ? id : null;
+    renderDetail();
+  } else {
+    selected = null;
+    updateReceiptKeyboardInset();
+  }
+
+  const visible = selected === null ? screen : $('#detail');
+  if (mode !== 'initial') visible.classList.add('screen-enter');
+  if (selected !== null) {
+    window.scrollTo(0, 0);
+    $('#back-to-ledger').focus({ preventScroll: true });
+  } else {
+    if (path === '/') scrollToLatestTransfer();
+    else window.scrollTo(0, 0);
+    if (mode !== 'initial') {
+      visible.tabIndex = -1;
+      visible.focus({ preventScroll: true });
     }
   }
 }
+
+async function navigateWorkspace(url, mode) {
+  navigation?.abort();
+  const controller = new AbortController();
+  navigation = controller;
+  const { signal } = controller;
+  workspace.classList.add('navigating');
+  try {
+    try {
+      await loadWorkspacePage(url.pathname, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      notify(error.message);
+      if (mode === 'push') return;
+    }
+    if (signal.aborted) return;
+    if (mode === 'push' && url.href !== location.href) history.pushState(null, '', url);
+    showWorkspacePage(url, mode);
+  } finally {
+    if (navigation === controller) {
+      navigation = null;
+      workspace.classList.remove('navigating');
+    }
+  }
+}
+
+workspace.addEventListener('click', event => {
+  const link = event.target.closest('a[href]');
+  if (!workspacePath || !link || event.defaultPrevented || event.button !== 0
+      || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+      || link.target || link.hasAttribute('download')) return;
+  const url = new URL(link.href);
+  if (url.origin !== location.origin || url.hash || !routes.has(url.pathname)) return;
+  event.preventDefault();
+  if (url.href === location.href && workspacePath === url.pathname && selected === null && !navigation) return;
+  navigateWorkspace(url, 'push');
+});
+window.addEventListener('popstate', () => {
+  const url = new URL(location.href);
+  if (workspacePath && routes.has(url.pathname)) navigateWorkspace(url, 'pop');
+});
 
 async function loadShops() {
   const shops = await api('shops');
@@ -471,13 +563,13 @@ function renderDaily() {
   results.replaceChildren(datedEntries(matches, reportTransfer, shownDay));
 }
 
-async function loadDaily() {
-  dailyTransfers = await api('transfers');
+async function loadDaily(signal) {
+  dailyTransfers = await getPageData('transfers', signal);
   renderDaily();
 }
 
-async function loadReports() {
-  const entries = await api('transfers');
+async function loadReports(signal) {
+  const entries = await getPageData('transfers', signal);
   const report = $('#report-days');
   const days = new Map();
   for (const entry of entries) {
@@ -597,6 +689,7 @@ function receiptMessage(receipt) {
 }
 
 function renderDetail() {
+  if (workspacePath !== '/') return;
   const transfer = transfers.find(item => item.id === selected);
   $('#ledger').hidden = Boolean(transfer);
   $('#detail').hidden = !transfer;
@@ -665,14 +758,14 @@ receiptViewport?.addEventListener('scroll', updateReceiptKeyboardInset);
 mobileReceiptView.addEventListener('change', updateReceiptKeyboardInset);
 receiptDetail.addEventListener('focusin', updateReceiptKeyboardInset);
 
-async function loadTransfers() {
-  transfers = await api('transfers');
+async function loadTransfers(signal) {
+  transfers = await getPageData('transfers', signal);
   renderList();
-  renderDetail();
+  if (!signal) renderDetail();
 }
 
-async function loadUsers() {
-  users = await api('users');
+async function loadUsers(signal) {
+  users = await getPageData('users', signal);
   renderUsers();
 }
 
@@ -750,8 +843,8 @@ function renderContacts() {
   });
 }
 
-async function loadContacts() {
-  contacts = (await api('contacts')).toSorted((first, second) => first.name.localeCompare(second.name, 'fa-IR'));
+async function loadContacts(signal) {
+  contacts = (await getPageData('contacts', signal)).toSorted((first, second) => first.name.localeCompare(second.name, 'fa-IR'));
   renderContacts();
   for (const suggestions of partySuggestions) suggestions.refresh();
   for (const suggestions of backupPartySuggestions) suggestions.refresh();
@@ -1015,6 +1108,8 @@ transferList.addEventListener('click', event => {
   if (performance.now() < suppressClickUntil) return;
   selected = Number(row.dataset.transfer);
   renderDetail();
+  $('#ledger').classList.remove('screen-enter');
+  $('#detail').classList.add('screen-enter');
   $('#back-to-ledger').focus();
 });
 const ledgerFilterMenu = $('#ledger-filter');
@@ -1045,6 +1140,8 @@ $('#back-to-ledger').addEventListener('click', () => {
   const previous = selected;
   selected = null;
   renderDetail();
+  $('#detail').classList.remove('screen-enter');
+  $('#ledger').classList.add('screen-enter');
   if (new URLSearchParams(location.search).has('transfer')) history.replaceState(null, '', '/');
   const row = $(`[data-transfer="${previous}"]`);
   (row ?? $('#ledger-filter summary')).focus();
@@ -1102,7 +1199,7 @@ userDialog.addEventListener('close', () => {
 });
 $('#daily-search').addEventListener('input', renderDaily);
 const backup = createBackup({
-  readTransfers: () => api('transfers'),
+  readTransfers: signal => getPageData('transfers', signal),
   restore: data => api('backup/import', data),
   transferPreview,
   node, money, number, dayKey, solarDate, time, weekday,
@@ -1125,17 +1222,15 @@ $('#backup-clear').addEventListener('click', () => {
   backup.clear();
   $('#backup-date-from').focus();
 });
-if (location.pathname === '/reports') {
-  window.addEventListener('pageshow', event => {
-    if (event.persisted && !$('#workspace').hidden) loadDaily().catch(error => notify(error.message));
-  });
-  setInterval(() => {
-    if (!$('#workspace').hidden && dayKey.format(new Date()) !== shownDay) {
-      renderDaily();
-      loadDaily().catch(error => notify(error.message));
-    }
-  }, 30000);
-}
+window.addEventListener('pageshow', event => {
+  if (event.persisted && workspacePath === '/reports') loadDaily().catch(error => notify(error.message));
+});
+setInterval(() => {
+  if (workspacePath === '/reports' && dayKey.format(new Date()) !== shownDay) {
+    renderDaily();
+    loadDaily().catch(error => notify(error.message));
+  }
+}, 30000);
 $('#new-contact').addEventListener('click', () => openContactForm());
 $('#contact-search').addEventListener('input', renderContacts);
 pickerSearch.addEventListener('input', renderContactPicker);
