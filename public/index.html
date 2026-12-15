@@ -317,6 +317,23 @@
       <button class="primary" type="submit">ساخت مغازه و ادمین</button>
     </form>
   </dialog>
+  <dialog id="shop-member-dialog" aria-labelledby="shop-member-title">
+    <header><h2 id="shop-member-title">ویرایش ادمین</h2><button type="button" class="close" aria-label="بستن">×</button></header>
+    <p id="shop-member-context" class="user-dialog-context"></p>
+    <form id="shop-member-form">
+      <label>نام نمایشی<input name="name" dir="auto" maxlength="100" required></label>
+      <label>نام کاربری<input name="username" dir="ltr" autocomplete="off" minlength="3" maxlength="40" pattern="[a-zA-Z0-9._\-]{3,40}" required></label>
+      <label>رمز عبور جدید<input name="password" dir="ltr" type="password" autocomplete="new-password" minlength="12" maxlength="128" aria-describedby="shop-member-password-hint"><small id="shop-member-password-hint"></small></label>
+      <button class="primary" type="submit">ذخیرهٔ تغییرات</button>
+    </form>
+  </dialog>
+  <dialog id="shop-member-delete-dialog" aria-labelledby="shop-member-delete-title" aria-describedby="shop-member-delete-message">
+    <header><h2 id="shop-member-delete-title">حذف ادمین مغازه</h2><button type="button" class="close" aria-label="بستن" autofocus>×</button></header>
+    <form id="shop-member-delete-form">
+      <p id="shop-member-delete-message"></p>
+      <button class="danger" type="submit">حذف حساب و قطع دسترسی</button>
+    </form>
+  </dialog>
   <dialog id="contact-picker" aria-labelledby="contact-picker-title">
     <header><h2 id="contact-picker-title">انتخاب مخاطب</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <input id="picker-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجو در فهرست مخاطبین" autofocus>

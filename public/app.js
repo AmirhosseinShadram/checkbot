@@ -283,21 +283,116 @@ window.addEventListener('popstate', () => {
   if (workspacePath && routes.has(url.pathname)) navigateWorkspace(url, 'pop');
 });
 
+let managedMember;
+
 async function loadShops() {
   const shops = await api('shops');
   $('#shops-empty').hidden = shops.length > 0;
   $('#shop-list').replaceChildren(...shops.map(shop => {
     const row = node('li', undefined, 'person');
+    row.dataset.shopId = shop.id;
     const details = node('div', undefined, 'person-name');
     details.append(node('strong', shop.name));
-    if (shop.admin_username) {
-      const admin = node('p', shop.admin_name + ' · ', 'shop-admin');
-      admin.append(node('bdi', shop.admin_username));
-      details.append(admin);
+    const admin = node('p', 'بدون ادمین فعال', 'shop-admin');
+    let account = null;
+    if (shop.admin_id !== null) {
+      account = { id: shop.admin_id, name: shop.admin_name, username: shop.admin_username };
+      admin.textContent = account.name + ' · ';
+      admin.append(node('bdi', account.username));
     }
-    row.append(details);
+    details.append(admin);
+    const accountants = node('details', undefined, 'shop-accountants');
+    const summary = node('summary', 'حسابداران مغازه', 'outline');
+    const directory = node('div', undefined, 'shop-accountant-directory');
+    accountants.append(summary, directory);
+    accountants.addEventListener('toggle', () => {
+      if (!accountants.open) return;
+      if (!directory.childElementCount) directory.append(node('p', 'در حال بارگیری حسابداران…', 'user-empty'));
+      loadShopAccountants(shop, directory).catch(error => {
+        if (error.name !== 'AbortError') directory.replaceChildren(node('p', error.message, 'user-empty'));
+      });
+    });
+    row.append(details, shopMemberControls({ shop, account, label: 'ادمین', collection: 'admin' }), accountants);
     return row;
   }));
+}
+
+async function loadShopAccountants(shop, directory) {
+  const accounts = await api(`shops/${shop.id}/accountants`);
+  if (!accounts.length) {
+    directory.replaceChildren(node('p', 'این مغازه حسابدار فعال ندارد.', 'user-empty'));
+    return;
+  }
+  const list = node('ul', undefined, 'shop-accountant-list');
+  for (const account of accounts) {
+    const row = node('li', undefined, 'person');
+    row.dataset.accountId = account.id;
+    const details = node('div', undefined, 'person-name');
+    details.append(node('strong', account.name), node('bdi', account.username));
+    row.append(details, shopMemberControls({ shop, account, label: 'حسابدار', collection: 'accountants' }));
+    list.append(row);
+  }
+  directory.replaceChildren(list);
+}
+
+function shopMemberControls(member) {
+  const { shop, account, label } = member;
+  const controls = node('div', undefined, 'person-controls');
+  const edit = node('button', account ? 'ویرایش ' + label : 'افزودن ادمین', 'outline');
+  edit.type = 'button';
+  edit.addEventListener('click', () => openShopMemberForm(member));
+  controls.append(edit);
+  if (account) {
+    const remove = node('button', 'حذف ' + label, 'outline danger-text');
+    remove.type = 'button';
+    remove.addEventListener('click', () => {
+      managedMember = member;
+      $('#shop-member-delete-title').textContent = 'حذف ' + label + ' مغازه';
+      $('#shop-member-delete-message').textContent =
+        `دسترسی «${account.name}» در «${shop.name}» قطع می‌شود و نشست‌های او بسته می‌شوند. سوابق مغازه حفظ می‌شوند.`;
+      $('#shop-member-delete-dialog').showModal();
+    });
+    controls.append(remove);
+  }
+  return controls;
+}
+
+function openShopMemberForm(member) {
+  managedMember = member;
+  const { shop, account, label } = member;
+  const form = $('#shop-member-form');
+  form.reset();
+  form.elements.name.value = account?.name ?? '';
+  form.elements.username.value = account?.username ?? '';
+  form.elements.password.required = !account;
+  $('#shop-member-title').textContent = account ? 'ویرایش ' + label : 'افزودن ادمین';
+  $('#shop-member-context').textContent = shop.name;
+  $('#shop-member-password-hint').textContent = account
+    ? 'حداقل ۱۲ نویسه. برای حفظ رمز فعلی، این قسمت را خالی بگذارید.'
+    : 'حداقل ۱۲ نویسه';
+  form.querySelector('button[type="submit"]').textContent = account ? 'ذخیرهٔ تغییرات' : 'ساخت حساب ادمین';
+  $('#shop-member-dialog').showModal();
+}
+
+function shopMemberPath({ shop, account, collection }) {
+  const path = `shops/${shop.id}/${collection}`;
+  return account ? path + '/' + account.id : path;
+}
+
+async function refreshManagedShop({ member, message }) {
+  const { shop, account, collection } = member;
+  const selector = `[data-shop-id="${shop.id}"]`;
+  if (collection === 'accountants') {
+    const section = $(selector + ' .shop-accountants');
+    if (section) {
+      await loadShopAccountants(shop, section.querySelector('.shop-accountant-directory'));
+      (section.querySelector(`[data-account-id="${account.id}"] button`) ?? section.querySelector('summary')).focus();
+    }
+  } else {
+    await loadShops();
+    ($(selector + ' button') ?? $('#new-shop')).focus();
+  }
+  notify(message);
 }
 
 function pairedDates(date, englishFormat) {
@@ -1259,6 +1354,18 @@ bindForm($('#shop-form'), data => api('shops', data), async () => {
   notify('مغازه و حساب ادمین ساخته شد.');
   $('#new-shop').focus();
 });
+bindForm($('#shop-member-form'), async data => {
+  const member = managedMember;
+  const editing = Boolean(member.account);
+  if (editing && !data.password) delete data.password;
+  await api(shopMemberPath(member), data, editing ? 'PATCH' : 'POST');
+  return { member, message: editing ? 'مشخصات ' + member.label + ' ذخیره شد.' : 'ادمین مغازه ساخته شد.' };
+}, refreshManagedShop);
+bindForm($('#shop-member-delete-form'), async () => {
+  const member = managedMember;
+  await api(shopMemberPath(member), {}, 'DELETE');
+  return { member, message: 'دسترسی ' + member.label + ' حذف شد.' };
+}, refreshManagedShop);
 bindForm($('#login-form'), data => api('login', data), showWorkspace);
 bindForm(transferForm, data => {
   if (editing === null) return api('transfers', data);

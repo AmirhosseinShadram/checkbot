@@ -192,20 +192,36 @@ function editAccountant(shop, id, data) {
   }
 }
 
-function revokeAccountantSessions(shop, id, { password: newPassword } = {}) {
+function revokeShopUserSessions(shop, id, role, { password: newPassword } = {}) {
   const removing = newPassword === undefined;
   const value = removing ? now() : encodePassword(newPassword);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  return transaction(() => {
     const result = removing
-      ? run("UPDATE users SET deleted_at = ? WHERE id = ? AND shop_id = ? AND role = 'accountant' AND deleted_at IS NULL", value, id, shop)
-      : run("UPDATE users SET password = ? WHERE id = ? AND shop_id = ? AND role = 'accountant' AND deleted_at IS NULL", value, id, shop);
-    if (!result.changes) fail(404, 'حسابدار پیدا نشد.');
+      ? run('UPDATE users SET deleted_at = ? WHERE id = ? AND shop_id = ? AND role = ? AND deleted_at IS NULL', value, id, shop, role)
+      : run('UPDATE users SET password = ? WHERE id = ? AND shop_id = ? AND role = ? AND deleted_at IS NULL', value, id, shop, role);
+    if (!result.changes) fail(404, role === 'admin' ? 'ادمین مغازه پیدا نشد.' : 'حسابدار پیدا نشد.');
     run('DELETE FROM sessions WHERE user_id = ?', id);
-    db.exec('COMMIT');
     return { id };
+  });
+}
+
+function editShopUser(shop, id, role, data) {
+  const username = accountUsername(data.username);
+  const name = field(data.name, 'نام نمایشی');
+  const nextPassword = data.password === undefined ? null : encodePassword(data.password);
+  try {
+    return transaction(() => {
+      const current = get(`
+        SELECT username FROM users WHERE id = ? AND shop_id = ? AND role = ? AND deleted_at IS NULL
+      `, id, shop, role);
+      if (!current) fail(404, role === 'admin' ? 'ادمین مغازه پیدا نشد.' : 'حسابدار پیدا نشد.');
+      run('UPDATE users SET username = ?, name = ?, password = COALESCE(?, password) WHERE id = ?',
+        username, name, nextPassword, id);
+      if (nextPassword !== null || username !== current.username) run('DELETE FROM sessions WHERE user_id = ?', id);
+      return { id };
+    });
   } catch (error) {
-    db.exec('ROLLBACK');
+    if (error.errcode === 2067) fail(409, 'این نام کاربری قبلاً ثبت شده است.');
     throw error;
   }
 }
@@ -440,23 +456,34 @@ function saveReaction(user, { target, id, emoji, active }) {
   return {};
 }
 
+function requireSession(token) {
+  const user = token && get(`
+    SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name
+    FROM sessions s JOIN users u ON s.user_id = u.id LEFT JOIN shops ON shops.id = u.shop_id
+    WHERE s.token = ? AND s.expires > ? AND u.deleted_at IS NULL
+  `, token, Date.now());
+  if (!user) fail(401, 'ابتدا وارد حساب خود شوید.');
+  return user;
+}
+
 async function route(request, response, path) {
   const method = request.method;
   if (method === 'POST' && path === '/api/login') return login(await body(request), request.socket.remoteAddress, response);
   const token = request.headers.cookie?.match(/(?:^|;\s*)checkbot=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = token && hash(token);
-  const user = session && get(`
-    SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name
-    FROM sessions s JOIN users u ON s.user_id = u.id LEFT JOIN shops ON shops.id = u.shop_id
-    WHERE s.token = ? AND s.expires > ? AND u.deleted_at IS NULL
-  `, session, Date.now());
-  if (!user) fail(401, 'ابتدا وارد حساب خود شوید.');
+  const user = requireSession(session);
+  async function authorizedBody(limit) {
+    const data = await body(request, limit);
+    // Session access can be revoked while the request body is still arriving.
+    requireSession(session);
+    return data;
+  }
   if (method === 'GET' && path === '/api/me') {
     const { id, role, name, shop_name } = user;
     return { id, role, name, shop_name };
   }
   if (method === 'POST' && path === '/api/logout') {
-    await body(request);
+    await authorizedBody();
     run('DELETE FROM sessions WHERE token = ?', session);
     response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
     return {};
@@ -464,12 +491,12 @@ async function route(request, response, path) {
   if (path === '/api/shops') {
     if (user.role !== 'superadmin') fail(403, 'مدیریت مغازه‌ها فقط در دسترس سوپرادمین است.');
     if (method === 'GET') return all(`
-      SELECT s.id, s.name, u.name AS admin_name, u.username AS admin_username
+      SELECT s.id, s.name, u.id AS admin_id, u.name AS admin_name, u.username AS admin_username
       FROM shops s LEFT JOIN users u ON u.shop_id = s.id AND u.role = 'admin' AND u.deleted_at IS NULL
       ORDER BY s.id
     `);
     if (method === 'POST') {
-      const data = await body(request);
+      const data = await authorizedBody();
       const id = transaction(() => {
         const shop = run('INSERT INTO shops(name) VALUES (?)', field(data.shopName, 'نام مغازه')).lastInsertRowid;
         createUser(data, 'admin', shop);
@@ -480,25 +507,56 @@ async function route(request, response, path) {
     }
     fail(404, 'این مسیر پیدا نشد.');
   }
+  const shopAccess = path.match(/^\/api\/shops\/(\d{1,15})\/(admin|accountants)(?:\/(\d{1,15}))?$/);
+  if (shopAccess) {
+    if (user.role !== 'superadmin') fail(403, 'مدیریت دسترسی مغازه‌ها فقط در دسترس سوپرادمین است.');
+    const [, shopId, collection, accountId] = shopAccess;
+    const shop = Number(shopId);
+    const role = collection === 'admin' ? 'admin' : 'accountant';
+    if (!accountId && role === 'admin' && method === 'POST') {
+      const data = await authorizedBody();
+      const id = transaction(() => {
+        if (!get('SELECT id FROM shops WHERE id = ?', shop)) fail(404, 'مغازه پیدا نشد.');
+        if (get("SELECT id FROM users WHERE shop_id = ? AND role = 'admin' AND deleted_at IS NULL", shop)) {
+          fail(409, 'این مغازه از قبل ادمین فعال دارد.');
+        }
+        return createUser(data, 'admin', shop);
+      });
+      response.statusCode = 201;
+      return { id };
+    }
+    if (!accountId && role === 'accountant' && method === 'GET') {
+      if (!get('SELECT id FROM shops WHERE id = ?', shop)) fail(404, 'مغازه پیدا نشد.');
+      return all(`
+        SELECT id, name, username FROM users WHERE shop_id = ? AND role = 'accountant' AND deleted_at IS NULL ORDER BY id
+      `, shop);
+    }
+    if (accountId && method === 'PATCH') return editShopUser(shop, Number(accountId), role, await authorizedBody());
+    if (accountId && method === 'DELETE') {
+      await authorizedBody();
+      return revokeShopUserSessions(shop, Number(accountId), role);
+    }
+    fail(404, 'این مسیر پیدا نشد.');
+  }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
   if (method === 'POST' && path === '/api/backup/import') {
-    const records = validateBackup(await body(request, 12 * 1024 * 1024));
+    const records = validateBackup(await authorizedBody(12 * 1024 * 1024));
     return transaction(() => restoreBackup(db, records, user));
   }
   if (method === 'GET' && path === '/api/chat') return chatMessages(request.url, user);
   if (method === 'GET' && path === '/api/chat/unread') return { unread: unreadChat(user) };
   if (method === 'POST' && path === '/api/chat/messages') {
-    const message = sendChatMessage(user, await body(request));
+    const message = sendChatMessage(user, await authorizedBody());
     response.statusCode = 201;
     return message;
   }
-  if (method === 'POST' && path === '/api/chat/read') return markChatRead(user, (await body(request)).through);
-  if (method === 'POST' && path === '/api/reactions') return saveReaction(user, await body(request));
+  if (method === 'POST' && path === '/api/chat/read') return markChatRead(user, (await authorizedBody()).through);
+  if (method === 'POST' && path === '/api/reactions') return saveReaction(user, await authorizedBody());
   if (path === '/api/contacts') {
     if (method === 'GET') return all('SELECT id, name FROM contacts WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
     if (method === 'POST') {
-      const contact = saveContact(shop, await body(request));
+      const contact = saveContact(shop, await authorizedBody());
       response.statusCode = 201;
       return contact;
     }
@@ -506,7 +564,7 @@ async function route(request, response, path) {
   const contactPath = path.match(/^\/api\/contacts\/(\d{1,15})$/);
   if (contactPath && ['PATCH', 'DELETE'].includes(method)) {
     const id = Number(contactPath[1]);
-    const data = await body(request);
+    const data = await authorizedBody();
     if (method === 'PATCH') return saveContact(shop, data, id);
     const result = run('UPDATE contacts SET deleted_at = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', now(), id, shop);
     if (!result.changes) fail(404, 'مخاطب پیدا نشد.');
@@ -516,7 +574,7 @@ async function route(request, response, path) {
     if (user.role !== 'admin') fail(403, 'مدیریت کاربران فقط در دسترس ادمین است.');
     if (method === 'GET') return all('SELECT id, name, username, role FROM users WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
     if (method === 'POST') {
-      createUser(await body(request), 'accountant', shop);
+      createUser(await authorizedBody(), 'accountant', shop);
       response.statusCode = 201;
       return {};
     }
@@ -526,19 +584,19 @@ async function route(request, response, path) {
     if (user.role !== 'admin') fail(403, 'مدیریت کاربران فقط در دسترس ادمین است.');
     const id = Number(userPath[1]);
     if (userPath[2] && method === 'POST') {
-      const data = await body(request);
-      return revokeAccountantSessions(shop, id, { password: password(data.password) });
+      const data = await authorizedBody();
+      return revokeShopUserSessions(shop, id, 'accountant', { password: password(data.password) });
     }
-    if (!userPath[2] && method === 'PATCH') return editAccountant(shop, id, await body(request));
+    if (!userPath[2] && method === 'PATCH') return editAccountant(shop, id, await authorizedBody());
     if (!userPath[2] && method === 'DELETE') {
-      await body(request);
-      return revokeAccountantSessions(shop, id);
+      await authorizedBody();
+      return revokeShopUserSessions(shop, id, 'accountant');
     }
   }
   if (path === '/api/transfers') {
     if (method === 'GET') return transferRows(user);
     if (method === 'POST') {
-      const data = await body(request);
+      const data = await authorizedBody();
       const [value, sender, description, recipient] = transferFields(data);
       const id = transaction(() => {
         const timestamp = now();
@@ -556,7 +614,7 @@ async function route(request, response, path) {
   }
   const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);
   if (transferPath && ['PATCH', 'DELETE'].includes(method)) {
-    const data = await body(request);
+    const data = await authorizedBody();
     return transaction(() => {
       const id = Number(transferPath[1]);
       const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
@@ -577,7 +635,7 @@ async function route(request, response, path) {
   }
   const receiptPath = path.match(/^\/api\/receipts\/(\d{1,15})$/);
   if (receiptPath && ['PATCH', 'DELETE'].includes(method)) {
-    const data = await body(request);
+    const data = await authorizedBody();
     return transaction(() => {
       const id = Number(receiptPath[1]);
       const receipt = get('SELECT * FROM receipts WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
@@ -596,7 +654,7 @@ async function route(request, response, path) {
   }
   const target = path.match(/^\/api\/transfers\/(\d{1,15})\/receipts$/);
   if (method === 'POST' && target) {
-    const data = await body(request);
+    const data = await authorizedBody();
     const note = typeof data.note === 'string' ? data.note.trim() : '';
     if (note.length > 500) fail(400, 'توضیح فیش حداکثر ۵۰۰ نویسه است.');
     const value = amount(data.amount);

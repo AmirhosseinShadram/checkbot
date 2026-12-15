@@ -992,6 +992,10 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 .person-controls .outline { min-height: 36px; padding: 5px 9px; font-size: 0.75rem; }
 .person-controls .outline:hover { background: var(--highlight); }
 .person-controls .danger-text { color: var(--danger-text); }
+.shop-accountants { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.shop-accountants summary { cursor: pointer; width: fit-content; }
+.shop-accountant-list { display: grid; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.shop-accountant-list .person { background: var(--inset); }
 .user-dialog-context { margin-bottom: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .user-empty {
   padding: 10px 11px;

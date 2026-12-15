@@ -139,11 +139,83 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     assert.equal((await api('transfers', two)).body.length, 1);
     assert.equal((await api('transfers', one)).body.length, 2);
 
+    const [, shopOne, shopTwo] = (await api('shops', owner.cookie)).body;
+    const adminCollection = 'shops/' + shopOne.id + '/admin';
+    const adminPath = adminCollection + '/' + shopOne.admin_id;
+    const adminEdit = { username: 'adminone', name: 'نام ویرایش‌شده' };
+    await api(adminPath, one, mutate('PATCH', 403, adminEdit));
+    await api(adminPath, foreign.cookie, mutate('DELETE', 403));
+    await api(adminCollection, one, { data: { ...adminEdit, password }, status: 403 });
+    await api(adminCollection, owner.cookie, { data: { ...adminEdit, password }, status: 409 });
+    await api(adminCollection + '/' + clerk.body.id, owner.cookie, mutate('DELETE'));
+    await api('shops/' + shopTwo.id + '/admin/' + shopOne.admin_id, owner.cookie, mutate('DELETE'));
+    await api(adminPath, owner.cookie, mutate('PATCH', 409, { ...adminEdit, username: 'admintwo' }));
+    await api(adminPath, owner.cookie, mutate('PATCH', 400, { ...adminEdit, password: 'short' }));
+    await api(adminPath, owner.cookie, mutate('PATCH', 200, adminEdit));
+    assert.equal((await api('me', one)).body.name, adminEdit.name);
+    await api(adminPath, owner.cookie, mutate('PATCH', 200, { ...adminEdit, username: 'newadminone' }));
+    await api('me', one, { status: 401 });
+    await api('login', null, { data: { username: 'adminone', password }, status: 401 });
+    const renamed = await login('newadminone');
+    const newPassword = 'new-admin-password-123';
+    await api(adminPath, owner.cookie, mutate('PATCH', 200, {
+      ...adminEdit, username: 'newadminone', password: newPassword,
+    }));
+    await api('me', renamed.cookie, { status: 401 });
+    await api('login', null, { data: { username: 'newadminone', password }, status: 401 });
+    const changedCredentials = await api('login', null, { data: { username: 'newadminone', password: newPassword } });
+    assert.equal(changedCredentials.body.id, shopOne.admin_id);
+    const secondSession = await api('login', null, { data: { username: 'newadminone', password: newPassword } });
+    await api(adminPath, owner.cookie, mutate('DELETE', 200));
+    await api(adminPath, owner.cookie, mutate('DELETE'));
+    await api('me', changedCredentials.cookie, { status: 401 });
+    await api('me', secondSession.cookie, { status: 401 });
+    await api('login', null, { data: { username: 'newadminone', password: newPassword }, status: 401 });
+    assert.equal((await api('shops', owner.cookie)).body.find(item => item.id === shopOne.id).admin_id, null);
+    assert.equal((await api('me', two)).body.id, shopTwo.admin_id);
+    assert.equal((await api('transfers', clerk.cookie)).body.find(item => item.id === transfer.id).receipts[0].id, receipt.id);
+    assert.equal((await api('chat', clerk.cookie)).body.messages[0].id, message.id);
+    const replacement = { username: 'replacement', name: 'ادمین جایگزین', password, role: 'superadmin' };
+    const { body: assigned } = await api(adminCollection, owner.cookie, { data: replacement, status: 201 });
+    await api(adminPath, owner.cookie, mutate('PATCH', 404, adminEdit));
+    await api(adminPath, owner.cookie, mutate('DELETE'));
+    const replacementLogin = await login(replacement.username);
+    assert.equal(replacementLogin.body.id, assigned.id);
+    assert.equal(replacementLogin.body.shop_name, shopOne.name);
+    assert.equal(replacementLogin.body.role, 'admin');
+    assert.equal((await api('transfers', replacementLogin.cookie)).body.length, 2);
+
+    const accountants = 'shops/' + shopOne.id + '/accountants';
+    const clerkPath = accountants + '/' + clerk.body.id;
+    const clerkUpdate = { name: 'حسابدار ویرایش‌شده', username: 'newclerkone', password: newPassword };
+    assert.deepEqual((await api(accountants, owner.cookie)).body, [
+      { id: clerk.body.id, name: 'حسابدار یک', username: 'clerkone' },
+    ]);
+    await api(accountants, replacementLogin.cookie, { status: 403 });
+    await api('shops/999999/accountants', owner.cookie, { status: 404 });
+    await api(accountants + '/' + assigned.id, owner.cookie, mutate('DELETE'));
+    await api(accountants + '/' + foreign.body.id, owner.cookie, mutate('PATCH', 404, clerkUpdate));
+    await api(clerkPath, foreign.cookie, mutate('DELETE', 403));
+    await api(clerkPath, owner.cookie, mutate('PATCH', 200, clerkUpdate));
+    await api('me', clerk.cookie, { status: 401 });
+    const newClerk = await api('login', null, { data: { username: clerkUpdate.username, password: newPassword } });
+    assert.equal(newClerk.body.role, 'accountant');
+    assert.equal(newClerk.body.name, clerkUpdate.name);
+    await api(clerkPath, owner.cookie, mutate('DELETE', 200));
+    await api('me', newClerk.cookie, { status: 401 });
+    await api('login', null, { data: { username: clerkUpdate.username, password: newPassword }, status: 401 });
+    assert.deepEqual((await api(accountants, owner.cookie)).body, []);
+    assert.deepEqual((await api('shops/' + shopTwo.id + '/accountants', owner.cookie)).body.map(item => item.id), [foreign.body.id]);
+    assert.equal((await api('me', foreign.cookie)).body.id, foreign.body.id);
+    assert.equal((await api('transfers', replacementLogin.cookie)).body.find(item => item.id === transfer.id).receipts[0].id, receipt.id);
+
     await stop();
     base = await start();
     assert.equal((await api('shops', owner.cookie)).body.length, 3);
     assert.equal((await api('transfers', legacy.cookie)).body[0].id, 42);
     assert.equal((await api('transfers', two)).body.length, 1);
+    assert.equal((await api('transfers', replacementLogin.cookie)).body.length, 2);
+    await api('me', changedCredentials.cookie, { status: 401 });
   } finally {
     await stop();
     await rm(folder, { recursive: true, force: true });
