@@ -583,10 +583,11 @@ function deposited(transfer) {
   return transfer.receipts.reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
 }
 
-function reportTransfer(transfer) {
+function reportTransfer(transfer, details) {
   const link = node('a', undefined, 'daily-transfer');
   link.href = '/?transfer=' + transfer.id;
   link.append(transferMessage(transfer));
+  if (details) link.append(details);
   return transferItem(link, transfer);
 }
 
@@ -611,6 +612,27 @@ function reportTransferWithReceipts(transfer) {
   return result;
 }
 
+function dailyTransferGroup(title, entries, fromOtherDay) {
+  const section = node('section', undefined, 'daily-group');
+  section.append(node('h2', title));
+  const ordered = entries.toSorted((first, second) =>
+    first.transfer.created.localeCompare(second.transfer.created) || first.transfer.id - second.transfer.id);
+  for (const { transfer, receivedToday, count } of ordered) {
+    const details = node('div', undefined, 'daily-transfer-details');
+    if (fromOtherDay) {
+      const date = node('div', undefined, 'daily-transfer-date');
+      date.append(node('span', 'تاریخ حواله'), pairedDates(new Date(transfer.created), fullDate));
+      details.append(date);
+    }
+    const received = node('div', undefined, 'daily-transfer-received');
+    received.append(node('span', 'دریافتی امروز'), node('bdi', money(receivedToday)));
+    if (count) received.append(node('small', number.format(count) + ' فیش'));
+    details.append(received);
+    section.append(reportTransfer(transfer, details));
+  }
+  return section;
+}
+
 function renderDaily() {
   const now = new Date();
   shownDay = dayKey.format(now);
@@ -624,37 +646,60 @@ function renderDaily() {
     results.replaceChildren();
     return;
   }
-  const matches = dailyTransfers.filter(transfer =>
-    dayKey.format(new Date(transfer.created)) === shownDay && contactKey(transfer.description).includes(search));
-  let paid = 0n;
+
+  const today = [];
+  const otherDays = [];
+  let todayReceived = 0n;
+  let receivedForOtherDays = 0n;
+  let paidForTodayTransfers = 0n;
   let expected = 0n;
   let hasRemaining = false;
   let hasShortage = false;
-  for (const transfer of matches) {
+  for (const transfer of dailyTransfers) {
+    if (!contactKey(transfer.description).includes(search)) continue;
+    const createdToday = dayKey.format(new Date(transfer.created)) === shownDay;
+    const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === shownDay);
+    if (!createdToday && receipts.length === 0) continue;
+
+    const receivedToday = receipts.reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
+    const entry = { transfer, receivedToday, count: receipts.length };
+    todayReceived += receivedToday;
+    if (!createdToday) {
+      otherDays.push(entry);
+      receivedForOtherDays += receivedToday;
+      continue;
+    }
+
+    today.push(entry);
     const actual = deposited(transfer);
     const amount = BigInt(transfer.amount);
-    paid += actual;
+    paidForTodayTransfers += actual;
     expected += amount;
     if (actual < amount) {
       if (transfer.heart_closed) hasShortage = true;
       else hasRemaining = true;
     }
   }
-  const difference = paid - expected;
+
+  const difference = paidForTodayTransfers - expected;
   const excess = difference > 0n;
   const differenceSummary = $('#daily-difference');
   $('#daily-expected').textContent = money(expected);
-  $('#daily-paid').textContent = money(paid);
+  $('#daily-paid').textContent = money(todayReceived);
+  $('#daily-paid-other').hidden = otherDays.length === 0;
+  $('#daily-paid-other-amount').textContent = money(receivedForOtherDays);
   differenceSummary.hidden = difference === 0n;
   differenceSummary.className = excess ? 'balance-excess' : (hasRemaining ? 'balance-remaining' : 'balance-shortage');
-  $('#daily-difference-label').textContent = excess ? 'اضافه‌واریز'
-    : (hasRemaining ? (hasShortage ? 'مانده و کسری' : 'مانده') : 'کسری');
+  const balanceLabel = excess ? 'اضافه‌واریزی'
+    : (hasRemaining ? (hasShortage ? 'مانده و کسری' : 'ماندهٔ') : 'کسری');
+  $('#daily-difference-label').textContent = balanceLabel + ' حواله‌های امروز';
   $('#daily-difference-amount').textContent = money(excess ? difference : -difference);
-  if (!matches.length) {
-    results.replaceChildren(node('p', 'حواله‌ای با این شرح برای امروز پیدا نشد.', 'contact-empty'));
-    return;
-  }
-  results.replaceChildren(datedEntries(matches, reportTransfer, shownDay));
+
+  const groups = [];
+  if (today.length) groups.push(dailyTransferGroup('حواله‌های ثبت‌شده امروز', today, false));
+  if (otherDays.length) groups.push(dailyTransferGroup('دریافت امروز بابت حواله‌های روزهای دیگر', otherDays, true));
+  if (!groups.length) groups.push(node('p', 'حواله یا فیشی با این شرح برای امروز پیدا نشد.', 'contact-empty'));
+  results.replaceChildren(...groups);
 }
 
 async function loadDaily(signal) {

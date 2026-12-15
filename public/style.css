@@ -545,6 +545,8 @@ dialog h2 { font-size: 1rem; }
 .daily-summary > .daily-total { background: var(--bubble); }
 .daily-summary span { display: block; font-size: 0.75rem; }
 .daily-summary bdi { font-size: 1.0625rem; font-weight: 700; overflow-wrap: anywhere; }
+#daily-paid-other { display: block; color: var(--muted); font-size: .75rem; }
+#daily-paid-other bdi { font-size: inherit; }
 #daily-difference { border-color: var(--line); }
 .daily-results { display: grid; gap: 8px; direction: ltr; }
 .daily-transfer {
@@ -559,6 +561,20 @@ dialog h2 { font-size: 1rem; }
 }
 .daily-transfer:hover { border-color: var(--highlight-line); }
 .daily-results .contact-empty { direction: rtl; }
+.daily-group { display: grid; gap: 7px; }
+.daily-group + .daily-group { margin-top: 7px; }
+.daily-group h2 { direction: rtl; font-size: .9rem; }
+.daily-transfer-details {
+  display: grid;
+  gap: 5px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  direction: rtl;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.daily-transfer-date, .daily-transfer-received { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; }
+.daily-transfer-received bdi { color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
 .reports-page { width: min(760px, calc(100% - 2 * var(--page-gutter))); }
 .report-filter {
   display: grid;

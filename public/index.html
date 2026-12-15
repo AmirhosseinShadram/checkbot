@@ -226,8 +226,11 @@
         <input id="daily-search" type="search" placeholder="شرح حواله را بنویسید">
       </label>
       <div id="daily-summary" class="daily-summary" aria-live="polite" hidden>
-        <div class="daily-total"><span>مبلغ کل حواله‌ها</span><bdi id="daily-expected">۰</bdi></div>
-        <div class="daily-total"><span>جمع واریزی‌ها</span><bdi id="daily-paid">۰</bdi></div>
+        <div class="daily-total"><span>مبلغ حواله‌های امروز</span><bdi id="daily-expected">۰</bdi></div>
+        <div class="daily-total">
+          <span>جمع دریافتی امروز</span><bdi id="daily-paid">۰</bdi>
+          <small id="daily-paid-other" hidden>بابت حواله‌های روزهای دیگر <bdi id="daily-paid-other-amount">۰</bdi></small>
+        </div>
         <div id="daily-difference" hidden><span id="daily-difference-label"></span><bdi id="daily-difference-amount"></bdi></div>
       </div>
       <div id="daily-results" class="daily-results"></div>
