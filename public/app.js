@@ -48,7 +48,6 @@ const routes = new Map([
   ['/users', 'users'],
   ['/contacts', 'contacts'],
   ['/settings/app-order', 'app-order'],
-  ['/chat', 'chat'],
 ]);
 
 function money(value, grouped = true) {
@@ -173,6 +172,7 @@ async function showWorkspace(user) {
     await loadShops().catch(error => notify(error.message));
     return;
   }
+  const openChat = location.pathname === '/chat';
   if (!routes.has(location.pathname)) history.replaceState(null, '', '/');
   const shopName = $('#settings-shop-name');
   shopName.textContent = user.shop_name || '';
@@ -182,6 +182,7 @@ async function showWorkspace(user) {
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
   await navigateWorkspace(new URL(location.href), 'initial');
+  if (openChat && workspaceUser === user) chat.open();
 }
 
 function loadWorkspacePage(path, signal) {
@@ -215,9 +216,7 @@ function showWorkspacePage(url, mode) {
     main.hidden = main !== screen;
     main.classList.remove('screen-enter');
   }
-  if (!previous || (previous === '/chat') !== (path === '/chat')) {
-    chat.start(workspaceUser, path === '/chat');
-  }
+  if (!previous) chat.start(workspaceUser);
   workspace.hidden = false;
   if (path === '/') {
     const id = Number(url.searchParams.get('transfer'));
@@ -1309,6 +1308,11 @@ bindForm($('#contact-delete-form'), () => api('contacts/' + deletingContact, {},
   $('#contact-search').focus();
 });
 const chat = createChat(api);
+$('#chat-launch').addEventListener('click', () => {
+  navigation?.abort();
+  closeTransferActions();
+  chat.open();
+});
 api('me').then(showWorkspace).catch(error => {
   showLogin();
   if (error.status !== 401) notify(error.message);

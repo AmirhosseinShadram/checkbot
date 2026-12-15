@@ -875,20 +875,29 @@ dialog h2 { font-size: 1rem; }
   font-size: 0.75rem;
   line-height: 1.4;
 }
-.chat-page {
+html:has(.chat-dialog[open]) { overflow: hidden; }
+.chat-dialog {
+  position: fixed;
+  inset: calc(var(--chat-visible-top, 0px) + var(--chat-visible-height, 100dvh) / 2) 0 auto;
+  width: min(560px, calc(100% - 24px));
+  height: min(640px, calc(var(--chat-visible-height, 100dvh) - 24px));
+  max-height: none;
+  margin: 0 auto;
+  padding: 0;
+  transform: translateY(-50%);
+  overflow: hidden;
+}
+.chat-dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(740px, calc(100% - 2 * var(--page-gutter)));
-  height: min(760px, calc(100dvh - var(--bottom-nav) - 28px));
-  margin: 14px auto;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
 }
-.chat-header { display: flex; gap: 8px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); }
-.chat-header h1 { font-size: 1.0625rem; }
-.chat-header #chat-new { margin-inline-start: auto; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-dialog[open] { animation: screen-enter 150ms ease-out; }
+}
+.chat-dialog .chat-header { gap: 8px; margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.chat-header h2 { font-size: 1.0625rem; margin-inline-end: auto; }
+.chat-header #chat-new { white-space: nowrap; }
+.chat-header .close { flex-shrink: 0; width: 44px; min-height: 44px; }
 .chat-log { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; }
 #chat-older { display: block; margin: 0 auto 10px; }
 .chat-messages { display: grid; gap: 6px; justify-items: start; }

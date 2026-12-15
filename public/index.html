@@ -58,17 +58,17 @@
         </a></li>
       </ul>
     </nav>
-    <a id="chat-launch" class="chat-launch" href="/chat" hidden>
+    <button id="chat-launch" class="chat-launch" type="button" aria-haspopup="dialog" aria-controls="chat" hidden>
       <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M20.5 11.5a7.6 7.6 0 0 1-8 7.5H5l1.2-3A7.2 7.2 0 0 1 4.5 11.5a8 8 0 0 1 16 0ZM8.5 10.5h8m-8 3h5"/>
       </svg>
       <span>گفت‌وگو</span><bdi id="chat-unread" class="chat-unread" aria-hidden="true" hidden></bdi>
-    </a>
-    <main id="chat" class="chat-page" hidden>
+    </button>
+    <dialog id="chat" class="chat-dialog" aria-labelledby="chat-title">
       <header class="chat-header">
-        <a class="order-back" href="/" aria-label="بازگشت به حواله‌ها">→</a>
-        <h1>گفت‌وگوی تیم</h1>
+        <h2 id="chat-title">گفت‌وگوی تیم</h2>
         <button id="chat-new" type="button" class="outline" hidden>پیام‌های تازه</button>
+        <button type="button" class="close" aria-label="بستن گفت‌وگو" autofocus>×</button>
       </header>
       <div id="chat-log" class="chat-log" tabindex="0" aria-label="گفت‌وگوی تیم">
         <button id="chat-older" type="button" class="outline" hidden>پیام‌های قبلی</button>
@@ -80,7 +80,7 @@
         <button type="submit" class="primary">ارسال</button>
         <p id="chat-error" class="form-error" role="alert" hidden></p>
       </form>
-    </main>
+    </dialog>
     <main id="ledger" aria-label="حواله‌ها">
       <p id="ledger-filter-empty" role="status" hidden>حواله‌ای با این وضعیت پیدا نشد.</p>
       <div id="transfers"></div>

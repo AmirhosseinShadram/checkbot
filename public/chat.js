@@ -1,6 +1,6 @@
 export function createChat(api) {
   const find = id => document.getElementById(id);
-  const page = find('chat');
+  const dialog = find('chat');
   const launch = find('chat-launch');
   const badge = find('chat-unread');
   const log = find('chat-log');
@@ -16,6 +16,7 @@ export function createChat(api) {
   const clock = new Intl.DateTimeFormat('fa-IR', { timeStyle: 'short', timeZone: 'Asia/Tehran' });
   const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
   let session;
+  const viewport = window.visualViewport;
   let timer;
 
   function atBottom() {
@@ -32,7 +33,7 @@ export function createChat(api) {
     badge.hidden = count === 0;
     launch.setAttribute('aria-label', count ? `گفت‌وگو، ${countText} پیام خوانده‌نشده` : 'گفت‌وگو');
     latest.textContent = countText + ' پیام تازه';
-    latest.hidden = count === 0 || atBottom();
+    latest.hidden = !dialog.open || count === 0 || atBottom();
   }
 
   function messageCard(message, userId) {
@@ -54,7 +55,7 @@ export function createChat(api) {
 
   async function markRead() {
     const state = session;
-    if (!state?.inChat || state.reading || !state.unread || state.newest <= state.readThrough
+    if (!state || !dialog.open || state.reading || !state.unread || state.newest <= state.readThrough
         || document.visibilityState !== 'visible' || !atBottom()) return;
     const through = state.newest;
     state.reading = true;
@@ -73,14 +74,20 @@ export function createChat(api) {
 
   async function refresh() {
     const state = session;
-    if (!state || state.refreshing) return;
+    if (!state) return;
+    if (state.refreshing) {
+      state.refreshAgain = true;
+      return;
+    }
     clearTimeout(timer);
+    const inChat = dialog.open;
+    state.refreshAgain = false;
     state.refreshing = true;
     try {
-      if (state.inChat) {
+      if (inChat) {
         const firstPage = !state.loaded;
         const batch = await api(firstPage ? 'chat' : 'chat?after=' + state.newest);
-        if (session !== state) return;
+        if (session !== state || !dialog.open) return;
         const follow = firstPage || atBottom() || state.followSend;
         if (batch.messages.length) {
           list.append(...batch.messages.map(message => messageCard(message, state.userId)));
@@ -98,22 +105,25 @@ export function createChat(api) {
         await markRead();
       } else {
         const result = await api('chat/unread');
-        if (session === state) unread(result.unread);
+        if (session === state && !dialog.open) {
+          state.unread = result.unread;
+          unread(state.unread);
+        }
       }
     } catch {
-      if (session === state && state.inChat && !state.loaded) {
+      if (session === state && dialog.open && !state.loaded) {
         empty.textContent = 'دریافت پیام‌ها ناموفق بود. دوباره تلاش می‌شود.';
         empty.hidden = false;
       }
     } finally {
       state.refreshing = false;
-      if (session === state) timer = setTimeout(refresh, 2000);
+      if (session === state) timer = setTimeout(refresh, state.refreshAgain || inChat !== dialog.open ? 0 : 2000);
     }
   }
 
   older.addEventListener('click', async () => {
     const state = session;
-    if (!state?.oldest) return;
+    if (!dialog.open || !state?.oldest) return;
     older.disabled = true;
     try {
       const batch = await api('chat?before=' + state.oldest);
@@ -127,10 +137,12 @@ export function createChat(api) {
       older.hidden = !batch.more;
       log.scrollTop = top + log.scrollHeight - height;
     } catch (issue) {
-      error.textContent = issue.message;
-      error.hidden = false;
+      if (session === state) {
+        error.textContent = issue.message;
+        error.hidden = false;
+      }
     } finally {
-      older.disabled = false;
+      if (session === state) older.disabled = false;
     }
   });
 
@@ -139,7 +151,7 @@ export function createChat(api) {
     markRead();
   });
   log.addEventListener('scroll', () => {
-    if (!session?.inChat) return;
+    if (!session || !dialog.open) return;
     unread(session.unread);
     markRead();
   });
@@ -151,7 +163,7 @@ export function createChat(api) {
     event.preventDefault();
     const state = session;
     const message = input.value.trim();
-    if (!state?.inChat || !message || send.disabled) return;
+    if (!state || !dialog.open || !message || send.disabled) return;
     if (state.pending?.message !== message) state.pending = { message, clientId: crypto.randomUUID() };
     send.disabled = true;
     input.readOnly = true;
@@ -169,37 +181,62 @@ export function createChat(api) {
         error.hidden = false;
       }
     } finally {
-      send.disabled = false;
-      input.readOnly = false;
-      if (session === state) input.focus({ preventScroll: true });
+      if (session === state) {
+        send.disabled = false;
+        input.readOnly = false;
+        if (dialog.open) input.focus({ preventScroll: true });
+      }
     }
+  });
+
+  function fitViewport() {
+    if (!dialog.open || !viewport) return;
+    dialog.style.setProperty('--chat-visible-height', viewport.height + 'px');
+    dialog.style.setProperty('--chat-visible-top', viewport.offsetTop + 'px');
+  }
+
+  viewport?.addEventListener('resize', fitViewport);
+  viewport?.addEventListener('scroll', fitViewport);
+  dialog.addEventListener('close', () => {
+    if (session && !dialog.open) refresh();
   });
 
   function stop() {
     clearTimeout(timer);
     session = null;
-    page.hidden = true;
+    if (dialog.open) dialog.close();
     launch.hidden = true;
+    find('workspace').classList.remove('has-chat-launch');
     older.hidden = true;
+    older.disabled = false;
     empty.hidden = true;
     error.hidden = true;
     list.replaceChildren();
     form.reset();
+    send.disabled = false;
+    input.readOnly = false;
     unread(0);
   }
 
   return {
     stop,
-    start(user, inChat) {
+    start(user) {
       stop();
-      session = { userId: user.id, inChat, newest: 0, oldest: 0, readThrough: 0, unread: 0 };
-      page.hidden = !inChat;
-      if (inChat) {
+      session = { userId: user.id, newest: 0, oldest: 0, readThrough: 0, unread: 0 };
+      launch.hidden = false;
+      find('workspace').classList.add('has-chat-launch');
+      refresh();
+    },
+    open() {
+      if (!session || dialog.open) return;
+      if (!session.loaded) {
         empty.textContent = 'در حال دریافت پیام‌ها…';
         empty.hidden = false;
       }
-      launch.hidden = inChat;
-      find('workspace').classList.toggle('has-chat-launch', !inChat);
+      dialog.showModal();
+      fitViewport();
+      scrollToEnd();
+      unread(session.unread);
       refresh();
     },
   };
