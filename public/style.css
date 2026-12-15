@@ -387,6 +387,11 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   border-color: var(--accent);
   background: var(--highlight);
 }
+.reaction.heart { padding-inline: 10px; font-family: inherit; font-size: .75rem; font-weight: 700; }
+.reaction.heart:is([aria-pressed="true"], [data-active="true"]) {
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
 .add-transfer, .back {
   display: grid;
   place-items: center;

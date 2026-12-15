@@ -438,7 +438,7 @@ function reactionBar(message, interactive = true) {
   const bar = node('span', undefined, 'reactions');
   for (const [emoji, label, off, on] of [
     ['fire', 'آتش', '🔥', '🔥'],
-    ['heart', 'قلب', '💙', '❤️'],
+    ['heart', 'فیش نمیاد'],
   ]) {
     const button = node(interactive ? 'button' : 'span', undefined, 'reaction ' + emoji);
     button.setAttribute('aria-label', label);
@@ -447,8 +447,8 @@ function reactionBar(message, interactive = true) {
       const active = isActive();
       if (interactive) control.setAttribute('aria-pressed', String(active));
       else control.dataset.active = String(active);
-      control.textContent = active ? on : off;
-      if (emoji === 'heart') control.title = active ? 'قلب قرمز · کسری' : 'قلب آبی · در انتظار فیش';
+      control.textContent = (active ? on : off) ?? label;
+      if (emoji === 'heart') control.title = active ? 'حواله بسته شده است' : 'در انتظار فیش';
     }
     showReaction(button);
     bar.append(button);
