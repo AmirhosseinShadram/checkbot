@@ -958,9 +958,14 @@ function createReceiptForm(transferId) {
   });
   form.append(amountEntry, code, submit);
   setupAmountKeypad(input);
+  form.addEventListener('focusin', event => {
+    if (event.target === input || event.target === code) requestAnimationFrame(revealLatestReceipt);
+  });
+  input.addEventListener('click', () => requestAnimationFrame(revealLatestReceipt));
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
     if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
     await loadTransfers();
+    if (form.isConnected) requestAnimationFrame(revealLatestReceipt);
   });
   return form;
 }
@@ -969,6 +974,15 @@ const receiptDetail = $('#detail');
 const receiptViewport = window.visualViewport;
 const mobileReceiptView = window.matchMedia('(max-width: 680px)');
 let receiptViewportFrame;
+
+function revealLatestReceipt() {
+  if (!mobileReceiptView.matches || receiptDetail.hidden) return;
+  const receipt = receiptDetail.querySelector('.receipt-thread > [data-receipt]:last-child');
+  const form = receiptDetail.querySelector('.receipt-form');
+  if (!receipt || !form) return;
+  const overlap = receipt.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;
+  if (overlap > 0) window.scrollBy(0, Math.ceil(overlap));
+}
 
 function updateReceiptKeyboardInset() {
   if (!receiptViewport || receiptViewportFrame !== undefined) return;
@@ -979,7 +993,9 @@ function updateReceiptKeyboardInset() {
     const inset = document.documentElement.clientHeight - receiptViewport.height - receiptViewport.offsetTop;
     if (!receiptDetail.hidden && mobileReceiptView.matches && (focused || previouslyOpen)
         && inset > 100 && Math.abs(receiptViewport.scale - 1) < 0.02) {
-      receiptDetail.style.setProperty('--receipt-keyboard-inset', Math.round(inset) + 'px');
+      const pixels = Math.round(inset);
+      receiptDetail.style.setProperty('--receipt-keyboard-inset', pixels + 'px');
+      if (focused && pixels > (parseInt(previouslyOpen, 10) || 0)) revealLatestReceipt();
     } else {
       receiptDetail.style.removeProperty('--receipt-keyboard-inset');
     }

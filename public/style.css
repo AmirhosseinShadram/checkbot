@@ -1125,6 +1125,9 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .reaction { min-width: 42px; min-height: 36px; }
   .back { width: 42px; height: 42px; }
   .transfer-message { padding-inline: 12px; }
+  #conversation {
+    padding-bottom: calc(16px + max(0px, var(--receipt-keyboard-inset, 0px) - var(--bottom-nav)));
+  }
   .receipt-form {
     position: sticky;
     bottom: calc(var(--receipt-keyboard-inset, var(--bottom-nav)) + 8px);
