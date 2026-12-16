@@ -477,14 +477,15 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   background: var(--surface);
 }
 .receipt-form .form-error { grid-column: 1 / -1; }
-.amount-entry { min-width: 0; }
-.amount-entry > input { width: 100%; }
+.amount-entry { display: grid; min-width: 0; gap: 7px; }
+.amount-controls { display: flex; gap: 6px; }
+.amount-controls > input { flex: 1; width: 0; }
+.amount-keypad-toggle { padding-inline: 8px; min-height: 44px; font-size: .75rem; white-space: nowrap; }
 .amount-entry input { direction: ltr; text-align: right; }
 .amount-keypad {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
-  margin-top: 7px;
   direction: ltr;
 }
 .amount-keypad button {

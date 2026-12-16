@@ -302,7 +302,8 @@
     <header><h2 id="transfer-title">ثبت حواله بانکی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <form id="transfer-form">
       <div class="amount-entry">
-        <label>مبلغ حواله (میلیون تومان)<input name="amount" inputmode="decimal" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></label>
+        <label for="transfer-amount">مبلغ حواله (میلیون تومان)</label>
+        <div class="amount-controls"><input id="transfer-amount" name="amount" inputmode="decimal" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></div>
       </div>
       <div class="party-field">
         <label>طرف اول (بستانکار)<input name="sender" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sender-suggestions" required></label>
@@ -372,7 +373,8 @@
     <header><h2 id="receipt-title">ویرایش فیش</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <form id="receipt-edit-form" autocomplete="off">
       <div class="amount-entry">
-        <label>مبلغ فیش (میلیون تومان)<input name="amount" inputmode="decimal" autocomplete="off" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></label>
+        <label for="receipt-edit-amount">مبلغ فیش (میلیون تومان)</label>
+        <div class="amount-controls"><input id="receipt-edit-amount" name="amount" inputmode="decimal" autocomplete="off" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></div>
       </div>
       <label>کد پیگیری (اختیاری)<input name="trackingCode" dir="ltr" maxlength="100" autocomplete="off"></label>
       <button class="primary">ذخیرهٔ تغییرات</button>

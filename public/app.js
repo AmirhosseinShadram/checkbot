@@ -18,8 +18,8 @@ const solarDate = new Intl.DateTimeFormat('fa-IR', {
 const unit = 1000000000n;
 const useAmountKeypad = navigator.userAgentData?.mobile === true
   || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-  || matchMedia('(pointer: coarse)').matches
-  || (navigator.maxTouchPoints > 0 && matchMedia('(max-width: 1024px)').matches);
+  || matchMedia('(any-pointer: coarse)').matches
+  || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 680);
 let transfers = [];
 let dailyTransfers = [];
 let shownDay = '';
@@ -94,17 +94,32 @@ function node(tag, text, className) {
 }
 
 function setupAmountKeypad(input) {
-  if (!useAmountKeypad) return;
   const entry = input.closest('.amount-entry');
+  const toggle = node('button', 'صفحه‌کلید', 'outline amount-keypad-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'false');
+  input.after(toggle);
   const keypad = node('div', undefined, 'amount-keypad');
   keypad.hidden = true;
   keypad.setAttribute('role', 'group');
   keypad.setAttribute('aria-label', 'صفحه‌کلید مبلغ');
-  input.inputMode = 'none';
+  if (useAmountKeypad) input.inputMode = 'none';
+
+  function showKeypad() {
+    if (input.inputMode !== 'none') return;
+    keypad.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    if (input.form.classList.contains('receipt-form')) requestAnimationFrame(revealLatestReceipt);
+  }
+
+  function hideKeypad() {
+    keypad.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+  }
 
   function closeKeypad() {
     if (entry.contains(document.activeElement)) document.activeElement.blur();
-    keypad.hidden = true;
+    hideKeypad();
   }
 
   function enterKey(key) {
@@ -140,16 +155,24 @@ function setupAmountKeypad(input) {
     keypad.append(button);
   }
   keypad.addEventListener('pointerdown', event => event.preventDefault());
+  toggle.addEventListener('pointerdown', event => event.preventDefault());
+  toggle.addEventListener('click', () => {
+    if (input.inputMode !== 'none') {
+      input.inputMode = 'none';
+      if (document.activeElement === input) input.blur();
+    }
+    input.focus({ preventScroll: true });
+    showKeypad();
+  });
   const submit = input.form.querySelector('button[type="submit"], button:not([type])');
   submit?.addEventListener('pointerdown', event => {
-    if (document.activeElement === input) event.preventDefault();
+    if (!keypad.hidden && document.activeElement === input) event.preventDefault();
   });
   entry.append(keypad);
-  const showKeypad = () => { keypad.hidden = false; };
   input.addEventListener('focus', showKeypad);
   input.addEventListener('click', showKeypad);
   entry.addEventListener('focusout', event => {
-    if (!entry.contains(event.relatedTarget)) keypad.hidden = true;
+    if (!entry.contains(event.relatedTarget)) hideKeypad();
   });
   entry.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || keypad.hidden) return;
@@ -977,7 +1000,9 @@ function createReceiptForm(transferId) {
   code.placeholder = 'کد پیگیری (اختیاری)';
   code.setAttribute('aria-label', code.placeholder);
   const amountEntry = node('div', undefined, 'amount-entry');
-  amountEntry.append(input);
+  const controls = node('div', undefined, 'amount-controls');
+  controls.append(input);
+  amountEntry.append(controls);
   const submit = node('button', 'ثبت فیش', 'primary');
   submit.type = 'submit';
   form.append(amountEntry, code, submit);
