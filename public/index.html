@@ -307,7 +307,7 @@
         <button class="outline" type="button" data-pick-contact="sender" aria-label="انتخاب طرف اول از مخاطبین">انتخاب مخاطب</button>
         <div id="sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف اول" hidden></div>
       </div>
-      <label>شرح حواله (اسم حساب، اختیاری)<input name="description" maxlength="250"></label>
+      <label>شرح حواله (اسم حساب، اجباری)<input name="description" maxlength="250" pattern=".*[^\s\p{Cf}].*" title="اسم حساب را وارد کنید" required></label>
       <div class="party-field">
         <label>طرف دوم (بدهکار)<input name="recipient" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="recipient-suggestions" required></label>
         <button class="outline" type="button" data-pick-contact="recipient" aria-label="انتخاب طرف دوم از مخاطبین">انتخاب مخاطب</button>

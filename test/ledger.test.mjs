@@ -91,7 +91,11 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request(contactPath, { cookie, method: 'PATCH', data: { name: 'علی ایرانی' } });
     const { body: contacts } = await request('/api/contacts', { cookie: admin.cookie });
     assert.deepEqual(contacts, [{ id: contact.id, name: 'علی ایرانی' }]);
-    const transfer = { amount: '۸۲۴', sender: 'طرف اول نمونه', recipient: 'طرف دوم نمونه' };
+    const transfer = { amount: '۸۲۴', sender: 'طرف اول نمونه', recipient: 'طرف دوم نمونه', description: 'اسم حساب نمونه' };
+    for (const description of [undefined, null, '', '   ', '\u200c\u200d']) {
+      const result = await request('/api/transfers', { cookie, data: { ...transfer, description }, status: 400 });
+      assert.match(result.body.error, /اسم حساب/);
+    }
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '' }, status: 400 });
     for (const amount of ['۸٫۲', '۸۲الف', '4,000']) {
       await request('/api/transfers', { cookie, data: { ...transfer, amount }, status: 400 });
@@ -101,6 +105,9 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.deepEqual(autoContacts.map(item => item.name), ['علی ایرانی', transfer.sender, transfer.recipient]);
     const transferPath = '/api/transfers/' + id;
     const receipts = '/api/transfers/' + id + '/receipts';
+    await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: '' }, status: 400 });
+    await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: undefined } });
+    assert.equal((await request('/api/transfers', { cookie })).body[0].description, transfer.description);
     await request(receipts, { cookie, data: { amount: '۰' }, status: 400 });
     await request(receipts, { cookie, data: { amount: '۵٫۲' }, status: 400 });
     await request(receipts, { cookie, data: { amount: '۴۹۹', note: 'فیش اول', trackingCode: '00042' }, status: 201 });

@@ -396,11 +396,11 @@ function saveContact(shop, data, id) {
   }
 }
 
-function transferFields(data, previousAmount) {
-  const rawDescription = data.description ?? '';
-  const description = typeof rawDescription === 'string' && !rawDescription.trim()
-    ? '' : field(rawDescription, 'شرح حواله', 250);
-  const value = data.amount === undefined && previousAmount !== undefined ? previousAmount : amount(data.amount);
+function transferFields(data, previous) {
+  const account = data.description === undefined ? previous?.description : data.description;
+  const description = field(account, 'اسم حساب', 250);
+  if (!/[^\s\p{Cf}]/u.test(description)) fail(400, 'اسم حساب را وارد کنید.');
+  const value = data.amount === undefined && previous ? previous.amount : amount(data.amount);
   return [value, field(data.sender, 'طرف اول'), description, field(data.recipient, 'طرف دوم')];
 }
 
@@ -697,7 +697,7 @@ async function route(request, response, path) {
       if (method === 'DELETE') {
         run('UPDATE transfers SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
       } else {
-        const [value, sender, description, recipient] = transferFields(data, transfer.amount);
+        const [value, sender, description, recipient] = transferFields(data, transfer);
         if (value === transfer.amount && sender === transfer.sender && description === transfer.description
             && recipient === transfer.recipient) return { id };
         if (contactKey(sender) !== contactKey(transfer.sender)) rememberParty(shop, sender);

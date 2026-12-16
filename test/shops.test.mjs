@@ -78,7 +78,9 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     const legacy = await login('legacyadmin');
     assert.equal(owner.body.role, 'superadmin');
     assert.equal(legacy.body.shop_name, 'مغازهٔ اولیه');
-    assert.deepEqual((await api('transfers', legacy.cookie)).body.map(item => item.id), [42]);
+    const { body: legacyTransfers } = await api('transfers', legacy.cookie);
+    assert.deepEqual(legacyTransfers.map(item => item.id), [42]);
+    assert.equal(legacyTransfers[0].description, '');
     assert.equal((await api('shops', owner.cookie)).body[0].admin_username, 'legacyadmin');
     await api('transfers', owner.cookie, { status: 403 });
     await api('shops', legacy.cookie, { data: {}, status: 403 });
@@ -103,7 +105,7 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('users/' + foreign.body.id + '/password', one, mutate('POST', 404, { password }));
 
     const { body: transfer } = await api('transfers', clerk.cookie, {
-      data: { amount: '10', sender: 'فروشنده', recipient: 'گیرنده خصوصی' }, status: 201,
+      data: { amount: '10', sender: 'فروشنده', recipient: 'گیرنده خصوصی', description: 'اسم حساب مغازه یک' }, status: 201,
     });
     const { body: receipt } = await api('transfers/' + transfer.id + '/receipts', one, { data: { amount: '6' }, status: 201 });
     assert.deepEqual((await api('transfers', two)).body, []);
