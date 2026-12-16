@@ -288,6 +288,7 @@ function showWorkspacePage(url, mode) {
     renderDetail();
   } else {
     selected = null;
+    $('#conversation').replaceChildren();
     updateReceiptKeyboardInset();
   }
 
@@ -895,10 +896,14 @@ function receiptMessage(receipt) {
 function renderDetail() {
   if (workspacePath !== '/') return;
   const transfer = transfers.find(item => item.id === selected);
+  const conversation = $('#conversation');
   $('#ledger').hidden = Boolean(transfer);
   $('#detail').hidden = !transfer;
   updateReceiptKeyboardInset();
-  if (!transfer) return;
+  if (!transfer) {
+    conversation.replaceChildren();
+    return;
+  }
   const receipts = node('div', undefined, 'receipt-thread');
   receipts.append(datedEntries(transfer.receipts, receipt => {
     const entry = node('div', undefined, 'receipt');
@@ -910,7 +915,21 @@ function renderDetail() {
     entry.append(receiptMessage(receipt));
     return entry;
   }, dayKey.format(new Date(transfer.created))));
+  const messages = [dateDivider(transfer.created), transferPreview(transfer), receipts];
+  const existingForm = conversation.querySelector('.receipt-form');
+  if (existingForm?.dataset.transferId === String(transfer.id)) {
+    for (const child of [...conversation.children]) {
+      if (child !== existingForm) child.remove();
+    }
+    existingForm.before(...messages);
+  } else {
+    conversation.replaceChildren(...messages, createReceiptForm(transfer.id));
+  }
+}
+
+function createReceiptForm(transferId) {
   const form = node('form', undefined, 'receipt-form');
+  form.dataset.transferId = transferId;
   form.autocomplete = 'off';
   const input = node('input');
   input.name = 'amount';
@@ -932,14 +951,18 @@ function renderDetail() {
   code.setAttribute('aria-label', code.placeholder);
   const amountEntry = node('div', undefined, 'amount-entry');
   amountEntry.append(input);
-  form.append(amountEntry, code, node('button', 'ثبت فیش', 'primary'));
-  setupAmountKeypad(input);
-  bindForm(form, data => api('transfers/' + transfer.id + '/receipts', data), async () => {
-    if (mobileReceiptView.matches && form.contains(document.activeElement)) document.activeElement.blur();
-    await loadTransfers();
-    if (!mobileReceiptView.matches && selected === transfer.id) $('#detail input').focus({ preventScroll: true });
+  const submit = node('button', 'ثبت فیش', 'primary');
+  submit.type = 'submit';
+  submit.addEventListener('pointerdown', event => {
+    if (useAmountKeypad && document.activeElement === input) event.preventDefault();
   });
-  $('#conversation').replaceChildren(dateDivider(transfer.created), transferPreview(transfer), receipts, form);
+  form.append(amountEntry, code, submit);
+  setupAmountKeypad(input);
+  bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
+    if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
+    await loadTransfers();
+  });
+  return form;
 }
 
 const receiptDetail = $('#detail');
