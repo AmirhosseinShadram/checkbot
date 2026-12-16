@@ -1471,6 +1471,11 @@ api('me').then(showWorkspace).catch(error => {
 });
 
 const revision = $('meta[name="checkbot-revision"]')?.content;
+if (!revision && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/service-worker.js').catch(error => {
+    console.warn('Checkbot service worker registration failed.', error);
+  });
+}
 if (revision) {
   async function checkForChanges() {
     try {

@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "چک‌بات | دفتر حواله",
+  "short_name": "چک‌بات",
+  "description": "دفتر حواله‌ها و فیش‌های واریزی",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101923",
+  "theme_color": "#101923",
+  "icons": [
+    {
+      "src": "/icons/checkbot-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/checkbot-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

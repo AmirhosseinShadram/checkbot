@@ -125,6 +125,11 @@ const assets = new Map([
   ['/theme.js', ['theme.js', 'text/javascript']],
   ['/contact-name.js', ['contact-name.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/service-worker.js', ['service-worker.js', 'text/javascript']],
+  ['/icons/checkbot-180.png', ['icons/checkbot-180.png', 'image/png']],
+  ['/icons/checkbot-192.png', ['icons/checkbot-192.png', 'image/png']],
+  ['/icons/checkbot-512.png', ['icons/checkbot-512.png', 'image/png']],
   ['/fonts/Shabnam.woff2', ['fonts/Shabnam.woff2', 'font/woff2']],
   ['/fonts/Shabnam-Bold.woff2', ['fonts/Shabnam-Bold.woff2', 'font/woff2']],
   ['/fonts/Shabnam-LICENSE.txt', ['fonts/Shabnam-LICENSE.txt', 'text/plain']],
@@ -692,8 +697,10 @@ createServer(async (request, response) => {
     }
     const asset = request.method === 'GET' && assets.get(workspacePages.has(path) ? '/' : path);
     if (asset) {
-      response.setHeader('Content-Type', `${asset[1]}; charset=utf-8`);
-      response.end(asset[0]);
+      const [contents, type] = asset;
+      const isText = type.startsWith('text/') || type === 'application/manifest+json';
+      response.setHeader('Content-Type', isText ? `${type}; charset=utf-8` : type);
+      response.end(contents);
       return;
     }
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
