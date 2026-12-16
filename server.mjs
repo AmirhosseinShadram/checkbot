@@ -403,13 +403,15 @@ function saveContact(shop, data, id) {
 }
 
 function transferFields(data, previous) {
-  const account = data.description === undefined ? previous?.description : data.description;
-  const description = field(account, 'اسم حساب', 250);
-  if (!/[^\s\p{Cf}]/u.test(description)) fail(400, 'اسم حساب را وارد کنید.');
   const value = data.amount === undefined && previous ? previous.amount : amount(data.amount);
   const sender = field(data.sender, 'طرف اول');
   const recipient = field(data.recipient, 'طرف دوم');
-  if (!contactKey(sender) || !contactKey(recipient)) fail(400, 'نام طرف حواله را وارد کنید.');
+  const visibleText = /[^\s\p{Cf}]/u;
+  if (!contactKey(sender) || !contactKey(recipient) || !visibleText.test(recipient)) fail(400, 'نام طرف حواله را وارد کنید.');
+  const account = (data.description === undefined ? previous?.description : data.description) ?? '';
+  const description = typeof account === 'string' && !visibleText.test(account)
+    ? recipient
+    : field(account, 'اسم حساب', 250);
   return [value, sender, description, recipient];
 }
 

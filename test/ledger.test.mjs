@@ -99,8 +99,14 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request(contactPath, { cookie, method: 'PATCH', data: { name: 'علی ایرانی', accountingCode: '۳۷۱' } });
     const transfer = { amount: '۸۲۴', sender: 'طرف اول نمونه', recipient: 'طرف دوم نمونه', description: 'اسم حساب نمونه' };
     for (const description of [undefined, null, '', '   ', '\u200c\u200d']) {
-      const result = await request('/api/transfers', { cookie, data: { ...transfer, description }, status: 400 });
-      assert.match(result.body.error, /اسم حساب/);
+      const { body: created } = await request('/api/transfers', { cookie, data: { ...transfer, description }, status: 201 });
+      const { body: [saved] } = await request('/api/transfers', { cookie });
+      assert.equal(saved.id, created.id);
+      assert.equal(saved.description, transfer.recipient);
+      await request('/api/transfers/' + created.id, { cookie, method: 'DELETE', data: {} });
+    }
+    for (const description of [123, 'ش'.repeat(251)]) {
+      await request('/api/transfers', { cookie, data: { ...transfer, description }, status: 400 });
     }
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '' }, status: 400 });
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '\u200c' }, status: 400 });
@@ -112,9 +118,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.deepEqual(contactsAfterTransfer, [{ id: contact.id, name: 'علی ایرانی', accountingCode: '371' }]);
     const transferPath = '/api/transfers/' + id;
     const receipts = '/api/transfers/' + id + '/receipts';
-    await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: '' }, status: 400 });
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: undefined } });
     assert.equal((await request('/api/transfers', { cookie })).body[0].description, transfer.description);
+    await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, recipient: 'بدهکار تازه', description: '' } });
+    assert.equal((await request('/api/transfers', { cookie })).body[0].description, 'بدهکار تازه');
     await request(receipts, { cookie, data: { amount: '۰' }, status: 400 });
     await request(receipts, { cookie, data: { amount: '۵٫۲' }, status: 400 });
     await request(receipts, { cookie, data: { amount: '۴۹۹', note: 'فیش اول', trackingCode: '00042' }, status: 201 });
