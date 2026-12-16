@@ -566,7 +566,8 @@ function transferItem(card, transfer) {
 }
 
 function renderTransferBalance(item, transfer) {
-  item.querySelector(':scope > .balance-badge')?.remove();
+  const container = item.querySelector(':scope > .row > .reactions') ?? item;
+  container.querySelector(':scope > .balance-badge')?.remove();
   const difference = deposited(transfer) - BigInt(transfer.amount);
   if (difference !== 0n) {
     const excess = difference > 0n;
@@ -575,7 +576,7 @@ function renderTransferBalance(item, transfer) {
     const badge = node('span', status + ' ', 'balance-badge ' + style);
     badge.dir = 'rtl';
     badge.append(node('bdi', money(excess ? difference : -difference)));
-    item.append(badge);
+    container.append(badge);
   }
 }
 
