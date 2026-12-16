@@ -193,6 +193,38 @@ function readBackup(html) {
   return { version: 0, transfers };
 }
 
+const telegramVersion = new URLSearchParams(location.hash.slice(1)).get('tgWebAppVersion');
+
+function telegramDownloadBridge() {
+  const webApp = window.Telegram?.WebApp;
+  if (webApp?.initData && typeof webApp.openLink === 'function') {
+    return {
+      open: url => webApp.openLink(url),
+      download: (url, filename) => {
+        if (typeof webApp.downloadFile === 'function' && webApp.isVersionAtLeast('8.0')) {
+          webApp.downloadFile({ url, file_name: filename });
+        }
+      },
+    };
+  }
+  const proxy = window.TelegramWebviewProxy;
+  let post;
+  if (typeof proxy?.postEvent === 'function') {
+    post = (type, data) => proxy.postEvent(type, JSON.stringify(data));
+  } else if (telegramVersion && typeof window.external?.notify === 'function') {
+    post = (eventType, data) => window.external.notify(JSON.stringify({ eventType, eventData: data }));
+  }
+  if (!post) return null;
+  return {
+    open: url => post('web_app_open_link', { url }),
+    download: (url, filename) => {
+      if (!telegramVersion || Number.parseInt(telegramVersion, 10) >= 8) {
+        post('web_app_request_file_download', { url, file_name: filename });
+      }
+    },
+  };
+}
+
 export function createBackup({ readTransfers, restore, transferPreview, node, money, number, dayKey, solarDate, time, weekday }) {
   const page = document.querySelector('#backup');
   const inputs = [...page.querySelectorAll('#backup-filters input')];
@@ -216,6 +248,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
   let loaded = false;
   let pendingImport = null;
   let embeddedFonts;
+  let downloadTask;
 
   function field(label, value, highlighted) {
     const row = node('div');
@@ -346,7 +379,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     };
     for (const match of matches) fragment.append(resultCard(match, highlighted));
     list.append(fragment);
-    exportButton.disabled = matches.length === 0;
+    exportButton.disabled = Boolean(downloadTask) || matches.length === 0;
     status.textContent = matches.length ? `${number.format(matches.length)} حواله` : 'حواله‌ای مطابق فیلترها پیدا نشد.';
   }
 
@@ -407,7 +440,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     return card;
   }
 
-  async function downloadBackup(matches, filename, title, scope) {
+  async function downloadBackup(matches, filename, title, scope, signal) {
     if (!matches.length) return;
     const contents = node('main');
     const header = node('header', undefined, 'document-header');
@@ -439,7 +472,40 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     const html = `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>بک‌آپ چک‌بات</title>
 <style>${fonts}\n${offlineStyle}</style></head><body>${contents.outerHTML}<script type="application/json" id="checkbot-backup-data">${records}</script></body></html>`;
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    signal.throwIfAborted();
+    const file = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const telegram = telegramDownloadBridge();
+    if (telegram) {
+      const response = await fetch('/api/backup/download', {
+        method: 'POST',
+        headers: { 'X-Backup-Filename': filename },
+        body: file,
+        signal,
+      });
+      const result = await response.json().catch(() => null);
+      signal.throwIfAborted();
+      if (!response.ok || !result?.path) {
+        throw new Error(result?.error || 'لینک دانلود بک‌آپ آماده نشد. دوباره تلاش کنید.');
+      }
+      const url = new URL(result.path, location.origin).href;
+      const link = node('a', 'دانلود در مرورگر');
+      link.href = url;
+      link.rel = 'noreferrer';
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        telegram.open(url);
+      });
+      todayStatus.replaceChildren('فایل آماده است. ', link);
+      todayStatus.hidden = false;
+      try {
+        telegram.download(url, filename);
+      } catch {
+        // The browser link remains available when the native prompt cannot open.
+      }
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
     const download = node('a');
     download.href = url;
     download.download = filename;
@@ -449,34 +515,49 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  exportButton.addEventListener('click', async () => {
-    const created = new Date();
-    await downloadBackup(matches, 'checkbot-backup-' + dayKey.format(created) + '.html',
-      'بک‌آپ حواله‌های چک‌بات', 'حواله‌های مطابق فیلتر و همهٔ فیش‌های آن‌ها');
-  });
-  todayButton.addEventListener('click', async () => {
+  async function runDownload(work) {
+    if (downloadTask) return;
+    const controller = new AbortController();
+    downloadTask = controller;
+    exportButton.disabled = true;
     todayButton.disabled = true;
     todayStatus.hidden = true;
+    todayStatus.replaceChildren();
     try {
-      const latest = await readTransfers();
-      const created = new Date();
-      const today = dayKey.format(created);
-      const todayMatches = latest.filter(transfer => dayKey.format(new Date(transfer.created)) === today)
-        .map(transfer => ({ transfer }));
-      if (todayMatches.length) {
-        await downloadBackup(todayMatches, 'checkbot-backup-today-' + today + '.html',
-          'بک‌آپ امروز چک‌بات', 'حواله‌های ثبت‌شدهٔ امروز و همهٔ فیش‌های آن‌ها');
-      } else {
-        todayStatus.textContent = 'امروز حواله‌ای برای بک‌آپ ثبت نشده است.';
+      await work(controller.signal);
+    } catch (issue) {
+      if (!controller.signal.aborted) {
+        todayStatus.textContent = issue.message || 'بک‌آپ آماده نشد. دوباره تلاش کنید.';
         todayStatus.hidden = false;
       }
-    } catch {
-      todayStatus.textContent = 'بک‌آپ امروز آماده نشد. دوباره تلاش کنید.';
-      todayStatus.hidden = false;
     } finally {
-      todayButton.disabled = false;
+      if (downloadTask === controller) {
+        downloadTask = null;
+        todayButton.disabled = false;
+        exportButton.disabled = matches.length === 0;
+      }
     }
-  });
+  }
+
+  exportButton.addEventListener('click', () => runDownload(signal => {
+    const created = new Date();
+    return downloadBackup(matches, 'checkbot-backup-' + dayKey.format(created) + '.html',
+      'بک‌آپ حواله‌های چک‌بات', 'حواله‌های مطابق فیلتر و همهٔ فیش‌های آن‌ها', signal);
+  }));
+  todayButton.addEventListener('click', () => runDownload(async signal => {
+    const latest = await readTransfers(signal);
+    const created = new Date();
+    const today = dayKey.format(created);
+    const todayMatches = latest.filter(transfer => dayKey.format(new Date(transfer.created)) === today)
+      .map(transfer => ({ transfer }));
+    if (todayMatches.length) {
+      await downloadBackup(todayMatches, 'checkbot-backup-today-' + today + '.html',
+        'بک‌آپ امروز چک‌بات', 'حواله‌های ثبت‌شدهٔ امروز و همهٔ فیش‌های آن‌ها', signal);
+    } else {
+      todayStatus.textContent = 'امروز حواله‌ای برای بک‌آپ ثبت نشده است.';
+      todayStatus.hidden = false;
+    }
+  }));
 
   page.querySelector('#backup-import').addEventListener('click', () => {
     importForm.reset();
@@ -556,7 +637,11 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     reset() {
       transfers = [];
       loaded = false;
+      downloadTask?.abort();
+      downloadTask = null;
+      todayButton.disabled = false;
       todayStatus.hidden = true;
+      todayStatus.replaceChildren();
       clear();
     },
   };

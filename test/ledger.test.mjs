@@ -125,6 +125,31 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/reactions', { cookie, data: heart, status: 400 });
     const transferHeart = { ...fire, emoji: 'heart' };
     await request('/api/reactions', { cookie, data: transferHeart });
+    const exportLogin = await request('/api/login', { data: { username: 'admin', password: 'test-password-123' } });
+    const backupHtml = '<!doctype html><meta charset="utf-8"><p>بک‌آپ آزمایشی</p>';
+    const filename = 'checkbot-backup-today-2026-12-16.html';
+    const prepareDownload = headers => fetch(base + '/api/backup/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/html', 'X-Backup-Filename': filename, ...headers },
+      body: backupHtml,
+    });
+    assert.equal((await prepareDownload()).status, 401);
+    assert.equal((await prepareDownload({ Cookie: exportLogin.cookie, 'X-Backup-Filename': 'invalid.html' })).status, 400);
+    const prepared = await prepareDownload({ Cookie: exportLogin.cookie });
+    assert.equal(prepared.status, 201);
+    const { path: downloadPath } = await prepared.json();
+    assert.match(downloadPath, /^\/downloads\/backup\/[a-f0-9]{48}$/);
+    const metadata = await fetch(base + downloadPath, { method: 'HEAD' });
+    assert.equal(metadata.status, 200);
+    assert.equal(metadata.headers.get('content-disposition'), `attachment; filename="${filename}"`);
+    assert.equal(metadata.headers.get('access-control-allow-origin'), 'https://web.telegram.org');
+    const attachment = await fetch(base + downloadPath);
+    assert.equal(attachment.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(attachment.headers.get('cache-control'), 'no-store');
+    assert.equal(await attachment.text(), backupHtml);
+    await request('/api/logout', { cookie: exportLogin.cookie, data: {} });
+    assert.equal((await fetch(base + downloadPath)).status, 401);
+
     await stop();
     const legacy = new DatabaseSync(join(folder, 'test.sqlite'));
     try {

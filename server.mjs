@@ -247,10 +247,7 @@ function trackingCode(value) {
   return typeof value === 'string' && !value.trim() ? '' : field(value, 'کد پیگیری', 100);
 }
 
-async function body(request, limit = 8192) {
-  if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
-    fail(415, 'نوع درخواست پشتیبانی نمی‌شود.');
-  }
+async function readBody(request, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -258,10 +255,78 @@ async function body(request, limit = 8192) {
     if (size > limit) fail(413, 'درخواست بیش از حد بزرگ است.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks, size);
+}
+
+async function body(request, limit = 8192) {
+  if (request.headers['content-type']?.split(';')[0] !== 'application/json') {
+    fail(415, 'نوع درخواست پشتیبانی نمی‌شود.');
+  }
+  const bytes = await readBody(request, limit);
   let data;
-  try { data = JSON.parse(Buffer.concat(chunks, size).toString('utf8')); } catch { fail(400, 'درخواست نامعتبر است.'); }
+  try { data = JSON.parse(bytes.toString('utf8')); } catch { fail(400, 'درخواست نامعتبر است.'); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail(400, 'درخواست نامعتبر است.');
   return data;
+}
+
+const temporaryBackups = new Map();
+const backupFileLimit = 30 * 1024 * 1024;
+const backupStorageLimit = 64 * 1024 * 1024;
+const backupLinkLifetime = 2 * 60 * 1000;
+let backupStorageUsed = 0;
+let backupUploads = 0;
+
+function discardExpiredBackups(now = Date.now()) {
+  for (const [token, backup] of temporaryBackups) {
+    if (backup.expires > now) continue;
+    backupStorageUsed -= backup.file.length;
+    temporaryBackups.delete(token);
+  }
+}
+setInterval(discardExpiredBackups, backupLinkLifetime).unref();
+
+async function prepareBackupDownload(request, session) {
+  const filename = request.headers['x-backup-filename'];
+  if (request.headers['content-type']?.split(';')[0] !== 'text/html') {
+    fail(415, 'نوع فایل بک‌آپ پشتیبانی نمی‌شود.');
+  }
+  if (!/^checkbot-backup-(?:today-)?\d{4}-\d{2}-\d{2}\.html$/.test(filename)) {
+    fail(400, 'نام فایل بک‌آپ نامعتبر است.');
+  }
+  if (Number(request.headers['content-length']) > backupFileLimit) fail(413, 'حجم فایل بک‌آپ از ۳۰ مگابایت بیشتر است.');
+  if (backupUploads >= 2) fail(503, 'چند بک‌آپ در حال آماده‌شدن است. دوباره تلاش کنید.');
+  backupUploads++;
+  try {
+    const file = await readBody(request, backupFileLimit);
+    requireSession(session);
+    if (!file.length) fail(400, 'فایل بک‌آپ خالی است.');
+    const now = Date.now();
+    discardExpiredBackups(now);
+    if (temporaryBackups.size >= 128 || backupStorageUsed + file.length > backupStorageLimit) {
+      fail(503, 'چند بک‌آپ در حال آماده‌شدن است. دوباره تلاش کنید.');
+    }
+    const token = randomBytes(24).toString('hex');
+    temporaryBackups.set(token, { file, filename, session, expires: now + backupLinkLifetime });
+    backupStorageUsed += file.length;
+    return { path: '/downloads/backup/' + token };
+  } finally {
+    backupUploads--;
+  }
+}
+
+function serveBackup(request, response, token) {
+  discardExpiredBackups();
+  const backup = temporaryBackups.get(token);
+  if (!backup) fail(404, 'لینک دانلود بک‌آپ پیدا نشد یا منقضی شده است.');
+  requireSession(backup.session);
+  response.setHeader('Content-Type', 'application/octet-stream');
+  response.setHeader('Content-Length', backup.file.length);
+  response.setHeader('Content-Disposition', `attachment; filename="${backup.filename}"`);
+  response.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+  response.setHeader('Access-Control-Allow-Origin', 'https://web.telegram.org');
+  response.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+  response.setHeader('Referrer-Policy', 'no-referrer');
+  response.end(request.method === 'HEAD' ? undefined : backup.file);
 }
 
 transaction(() => {
@@ -545,6 +610,11 @@ async function route(request, response, path) {
   }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
+  if (method === 'POST' && path === '/api/backup/download') {
+    const download = await prepareBackupDownload(request, session);
+    response.statusCode = 201;
+    return download;
+  }
   if (method === 'POST' && path === '/api/backup/import') {
     const records = validateBackup(await authorizedBody(12 * 1024 * 1024));
     return transaction(() => restoreBackup(db, records, user));
@@ -686,6 +756,11 @@ createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   const path = request.url.split('?')[0];
   try {
+    const backupPath = path.match(/^\/downloads\/backup\/([a-f0-9]{48})$/);
+    if (backupPath && ['GET', 'HEAD'].includes(request.method)) {
+      serveBackup(request, response, backupPath[1]);
+      return;
+    }
     if (request.method === 'GET' && ['/section-4', '/activity'].includes(path)) {
       response.writeHead(302, { Location: '/settings' }).end();
       return;
