@@ -94,32 +94,24 @@ function node(tag, text, className) {
 }
 
 function setupAmountKeypad(input) {
+  if (!useAmountKeypad) return;
   const entry = input.closest('.amount-entry');
-  const toggle = node('button', 'صفحه‌کلید', 'outline amount-keypad-toggle');
-  toggle.type = 'button';
-  toggle.setAttribute('aria-expanded', 'false');
-  input.after(toggle);
   const keypad = node('div', undefined, 'amount-keypad');
   keypad.hidden = true;
   keypad.setAttribute('role', 'group');
   keypad.setAttribute('aria-label', 'صفحه‌کلید مبلغ');
-  if (useAmountKeypad) input.inputMode = 'none';
+  input.inputMode = 'none';
+  // The keypad updates the field without invoking the browser's saved form entries.
+  input.readOnly = true;
 
   function showKeypad() {
-    if (input.inputMode !== 'none') return;
     keypad.hidden = false;
-    toggle.setAttribute('aria-expanded', 'true');
     if (input.form.classList.contains('receipt-form')) requestAnimationFrame(revealLatestReceipt);
-  }
-
-  function hideKeypad() {
-    keypad.hidden = true;
-    toggle.setAttribute('aria-expanded', 'false');
   }
 
   function closeKeypad() {
     if (entry.contains(document.activeElement)) document.activeElement.blur();
-    hideKeypad();
+    keypad.hidden = true;
   }
 
   function enterKey(key) {
@@ -130,10 +122,13 @@ function setupAmountKeypad(input) {
 
     const { value, selectionStart, selectionEnd } = input;
     let start = selectionStart;
-    const end = selectionEnd;
+    let end = selectionEnd;
     let text = key;
     if (key === 'delete') {
       if (start === end) start = Math.max(0, start - 1);
+      text = '';
+    } else if (key === 'delete-forward') {
+      if (start === end) end = Math.min(value.length, end + 1);
       text = '';
     } else if (key === '.') {
       if (/[.٫]/.test(value.slice(0, start) + value.slice(end))) return;
@@ -155,14 +150,15 @@ function setupAmountKeypad(input) {
     keypad.append(button);
   }
   keypad.addEventListener('pointerdown', event => event.preventDefault());
-  toggle.addEventListener('pointerdown', event => event.preventDefault());
-  toggle.addEventListener('click', () => {
-    if (input.inputMode !== 'none') {
-      input.inputMode = 'none';
-      if (document.activeElement === input) input.blur();
-    }
-    input.focus({ preventScroll: true });
-    showKeypad();
+  input.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+    let key = event.key;
+    if (key === 'Backspace') key = 'delete';
+    else if (key === 'Delete') key = 'delete-forward';
+    else if (key === '٫') key = '.';
+    else if (!/^[0-9۰-۹٠-٩.]$/.test(key)) return;
+    event.preventDefault();
+    enterKey(key);
   });
   const submit = input.form.querySelector('button[type="submit"], button:not([type])');
   submit?.addEventListener('pointerdown', event => {
@@ -172,7 +168,7 @@ function setupAmountKeypad(input) {
   input.addEventListener('focus', showKeypad);
   input.addEventListener('click', showKeypad);
   entry.addEventListener('focusout', event => {
-    if (!entry.contains(event.relatedTarget)) hideKeypad();
+    if (!entry.contains(event.relatedTarget)) keypad.hidden = true;
   });
   entry.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || keypad.hidden) return;

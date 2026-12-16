@@ -478,9 +478,7 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
 }
 .receipt-form .form-error { grid-column: 1 / -1; }
 .amount-entry { display: grid; min-width: 0; gap: 7px; }
-.amount-controls { display: flex; gap: 6px; }
-.amount-controls > input { flex: 1; width: 0; }
-.amount-keypad-toggle { padding-inline: 8px; min-height: 44px; font-size: .75rem; white-space: nowrap; }
+.amount-controls > input { width: 100%; }
 .amount-entry input { direction: ltr; text-align: right; }
 .amount-keypad {
   display: grid;
