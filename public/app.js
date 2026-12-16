@@ -1,4 +1,4 @@
-import { contactKey } from './contact-name.js';
+import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup } from './backup.js';
@@ -948,13 +948,20 @@ function renderUsers() {
   empty.textContent = query ? 'حسابی با این نام پیدا نشد.' : 'هنوز حسابداری اضافه نشده است.';
 }
 
-function contactMatches(search) {
+function contactByCode(search) {
+  const code = normalizeDigits(search.trim());
+  return /^\d+$/.test(code) ? contacts.find(contact => contact.accountingCode === code) : undefined;
+}
+
+function contactMatches(search, byCode = false) {
+  const contact = byCode && contactByCode(search);
+  if (contact) return [contact];
   const query = contactKey(search);
   return contacts.filter(contact => contactKey(contact.name).includes(query));
 }
 
-function renderContactResults(list, search, render) {
-  const results = contactMatches(search);
+function renderContactResults(list, search, render, byCode = false) {
+  const results = contactMatches(search, byCode);
   const empty = search.trim() ? 'مخاطبی پیدا نشد.' : 'هنوز مخاطبی ثبت نشده است.';
   list.replaceChildren(...(results.length ? results.map(render) : [node('p', empty, 'contact-empty')]));
 }
@@ -964,6 +971,13 @@ function renderContacts() {
     const row = node('div', undefined, 'contact-row');
     const name = node('strong', contact.name);
     name.dir = 'auto';
+    const identity = node('div', undefined, 'contact-identity');
+    identity.append(name);
+    if (contact.accountingCode) {
+      const code = node('small', 'کد حسابداری ');
+      code.append(node('bdi', contact.accountingCode));
+      identity.append(code);
+    }
     const actions = node('div', undefined, 'contact-actions');
     const edit = node('button', 'ویرایش', 'outline');
     edit.type = 'button';
@@ -978,7 +992,7 @@ function renderContacts() {
       $('#contact-delete-dialog').showModal();
     });
     actions.append(edit, remove);
-    row.append(name, actions);
+    row.append(identity, actions);
     return row;
   });
 }
@@ -988,6 +1002,7 @@ async function loadContacts(signal) {
   renderContacts();
   for (const suggestions of partySuggestions) suggestions.refresh();
   for (const suggestions of backupPartySuggestions) suggestions.refresh();
+  if (workspacePath === '/backup') backup.render();
 }
 
 const picker = $('#contact-picker');
@@ -1006,7 +1021,7 @@ function renderContactPicker() {
       const input = transferForm.elements[contactParty];
       input.value = contact.name;
       picker.close();
-      input.focus();
+      input.dispatchEvent(new Event('input', { bubbles: true }));
       for (const suggestions of partySuggestions) suggestions.close();
     });
     return option;
@@ -1030,6 +1045,7 @@ async function openContactPicker(party) {
 function openContactForm(contact = null) {
   editingContact = contact?.id ?? null;
   contactForm.elements.name.value = contact?.name || '';
+  contactForm.elements.accountingCode.value = contact?.accountingCode || '';
   $('#contact-title').textContent = contact ? 'ویرایش مخاطب' : 'افزودن مخاطب';
   $('#contact-dialog').showModal();
 }
@@ -1037,8 +1053,10 @@ function openContactForm(contact = null) {
 const transferList = $('#transfers');
 const transferForm = $('#transfer-form');
 const transferDialog = $('#transfer-dialog');
-const partySuggestions = [...transferForm.querySelectorAll('[aria-autocomplete="list"]')].map(setupPartySuggestions);
-const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-autocomplete="list"]')].map(setupPartySuggestions);
+const partySuggestions = [...transferForm.querySelectorAll('[aria-autocomplete="list"]')]
+  .map(input => setupPartySuggestions(input));
+const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-autocomplete="list"]')]
+  .map(input => setupPartySuggestions(input, true));
 const receiptEditForm = $('#receipt-edit-form');
 const actions = $('#transfer-actions');
 const messageSelector = '[data-transfer], [data-receipt]';
@@ -1064,7 +1082,7 @@ function openTransferForm(transfer = null) {
   });
 }
 
-function setupPartySuggestions(input) {
+function setupPartySuggestions(input, byCode = false) {
   const list = $('#' + input.getAttribute('aria-controls'));
   let matches = [];
   let active = -1;
@@ -1078,23 +1096,27 @@ function setupPartySuggestions(input) {
 
   function choose(contact) {
     input.value = contact.name;
+    if (byCode) input.dataset.selectedContact = contact.name;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     close();
   }
 
   function refresh() {
-    if (document.activeElement !== input || !contactKey(input.value)) {
+    if (document.activeElement !== input) return;
+    if (!contactKey(input.value)) {
       close();
       return;
     }
-    matches = contactMatches(input.value);
+    matches = contactMatches(input.value, byCode);
     list.replaceChildren(...matches.map(contact => {
-      const option = node('div', contact.name, 'party-option');
+      const option = node('button', contact.name, 'party-option');
+      option.type = 'button';
+      option.tabIndex = -1;
       option.id = list.id + '-' + contact.id;
       option.dir = 'auto';
       option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', 'false');
-      option.addEventListener('pointerdown', event => event.preventDefault());
+      option.addEventListener('mousedown', event => event.preventDefault());
       option.addEventListener('click', () => choose(contact));
       return option;
     }));
@@ -1104,13 +1126,23 @@ function setupPartySuggestions(input) {
     input.setAttribute('aria-expanded', String(matches.length > 0));
   }
 
-  input.addEventListener('input', refresh);
+  input.addEventListener('input', () => {
+    if (input.dataset.selectedContact !== input.value) delete input.dataset.selectedContact;
+    refresh();
+  });
   input.addEventListener('focus', refresh);
-  input.addEventListener('blur', close);
+  input.addEventListener('blur', event => {
+    if (event.relatedTarget && !list.contains(event.relatedTarget)) close();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (event.target !== input && !list.contains(event.target)) close();
+  }, { capture: true });
   input.addEventListener('keydown', event => {
     if (event.key === 'ArrowDown' && list.hidden) refresh();
     if (list.hidden) return;
-    if (event.key === 'Escape') {
+    if (event.key === 'Tab') {
+      close();
+    } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -1166,6 +1198,9 @@ function clearPress() {
   press = null;
 }
 
+$('#workspace').addEventListener('selectstart', event => {
+  if (event.target.closest(messageSelector)) event.preventDefault();
+});
 $('#workspace').addEventListener('contextmenu', event => {
   const row = event.target.closest(messageSelector);
   if (!row) return;
@@ -1340,6 +1375,7 @@ userDialog.addEventListener('close', () => {
 $('#daily-search').addEventListener('input', renderDaily);
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
+  contactNameByCode: value => contactByCode(value)?.name,
   restore: data => api('backup/import', data),
   transferPreview,
   node, money, number, dayKey, solarDate, time, weekday,

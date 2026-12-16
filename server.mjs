@@ -3,7 +3,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { contactKey } from './public/contact-name.js';
+import { contactKey, normalizeDigits } from './public/contact-name.js';
 import { configureBackup, restoreBackup, validateBackup } from './backup-store.mjs';
 import { migrateShops } from './shop-schema.mjs';
 
@@ -88,20 +88,15 @@ try {
   }
   migrateShops(db);
   configureBackup(db);
-  if (get('PRAGMA user_version').user_version < 1) {
-    const addHistoricalContact = db.prepare(`
-      INSERT INTO contacts(name, name_key, shop_id)
-      SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE shop_id = ? AND name_key = ?)
-    `);
-    const historicalParties = db.prepare('SELECT sender, recipient, shop_id FROM transfers WHERE deleted_at IS NULL ORDER BY id');
-    for (const { sender, recipient, shop_id } of historicalParties.iterate()) {
-      for (const name of [sender, recipient]) {
-        const key = contactKey(name);
-        if (key) addHistoricalContact.run(name, key, shop_id, shop_id, key);
-      }
-    }
-    db.exec('PRAGMA user_version = 1');
+  if (!all('PRAGMA table_info(contacts)').some(column => column.name === 'accounting_code')) {
+    db.exec("ALTER TABLE contacts ADD COLUMN accounting_code TEXT NOT NULL DEFAULT ''");
   }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS active_accounting_code_per_shop
+    ON contacts(shop_id, accounting_code) WHERE deleted_at IS NULL AND accounting_code <> '';
+  `);
+  // Skip the old contact backfill when opening this database with earlier releases.
+  if (get('PRAGMA user_version').user_version < 1) db.exec('PRAGMA user_version = 1');
   if (get('PRAGMA foreign_key_check')) throw new Error('Database migration failed foreign key checks');
   db.exec('COMMIT');
 } catch (error) {
@@ -232,9 +227,7 @@ function editShopUser(shop, id, role, data) {
 }
 
 function amount(value) {
-  const normalized = field(value, 'مبلغ', 40)
-    .replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 1776))
-    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632));
+  const normalized = normalizeDigits(field(value, 'مبلغ', 40));
   if (!/^\d{1,18}$/.test(normalized)) {
     fail(400, 'مبلغ را فقط با رقم و بدون اعشار یا جداکننده وارد کنید.');
   }
@@ -383,15 +376,28 @@ function saveContact(shop, data, id) {
   const name = field(data.name, 'نام مخاطب');
   const key = contactKey(name);
   if (!key) fail(400, 'نام مخاطب را وارد کنید.');
+  let code = null;
+  if (data.accountingCode !== undefined) {
+    if (typeof data.accountingCode !== 'string') fail(400, 'کد حسابداری را فقط با رقم وارد کنید.');
+    code = normalizeDigits(data.accountingCode.trim());
+    if (!/^\d{0,30}$/.test(code)) fail(400, 'کد حسابداری حداکثر ۳۰ رقم است.');
+  }
   try {
     if (id === undefined) {
-      return { id: run('INSERT INTO contacts(shop_id, name, name_key) VALUES (?, ?, ?)', shop, name, key).lastInsertRowid };
+      return { id: run('INSERT INTO contacts(shop_id, name, name_key, accounting_code) VALUES (?, ?, ?, ?)',
+        shop, name, key, code ?? '').lastInsertRowid };
     }
-    const result = run('UPDATE contacts SET name = ?, name_key = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', name, key, id, shop);
+    const result = run(`
+      UPDATE contacts SET name = ?, name_key = ?, accounting_code = COALESCE(?, accounting_code)
+      WHERE id = ? AND shop_id = ? AND deleted_at IS NULL
+    `, name, key, code, id, shop);
     if (!result.changes) fail(404, 'مخاطب پیدا نشد.');
     return { id };
   } catch (error) {
-    if (error.errcode === 2067) fail(409, 'مخاطبی با این نام وجود دارد.');
+    if (error.errcode === 2067) {
+      if (error.message.includes('contacts.accounting_code')) fail(409, 'این کد حسابداری قبلاً برای مخاطب دیگری ثبت شده است.');
+      fail(409, 'مخاطبی با این نام وجود دارد.');
+    }
     throw error;
   }
 }
@@ -401,7 +407,10 @@ function transferFields(data, previous) {
   const description = field(account, 'اسم حساب', 250);
   if (!/[^\s\p{Cf}]/u.test(description)) fail(400, 'اسم حساب را وارد کنید.');
   const value = data.amount === undefined && previous ? previous.amount : amount(data.amount);
-  return [value, field(data.sender, 'طرف اول'), description, field(data.recipient, 'طرف دوم')];
+  const sender = field(data.sender, 'طرف اول');
+  const recipient = field(data.recipient, 'طرف دوم');
+  if (!contactKey(sender) || !contactKey(recipient)) fail(400, 'نام طرف حواله را وارد کنید.');
+  return [value, sender, description, recipient];
 }
 
 function transaction(write) {
@@ -414,15 +423,6 @@ function transaction(write) {
     db.exec('ROLLBACK');
     throw error;
   }
-}
-
-function rememberParty(shop, name) {
-  const key = contactKey(name);
-  if (!key) fail(400, 'نام طرف حواله را وارد کنید.');
-  run(`
-    INSERT INTO contacts(shop_id, name, name_key) VALUES (?, ?, ?)
-    ON CONFLICT(shop_id, name_key) WHERE deleted_at IS NULL DO NOTHING
-  `, shop, name, key);
 }
 
 function unreadChat({ id, shop_id }) {
@@ -629,7 +629,9 @@ async function route(request, response, path) {
   if (method === 'POST' && path === '/api/chat/read') return markChatRead(user, (await authorizedBody()).through);
   if (method === 'POST' && path === '/api/reactions') return saveReaction(user, await authorizedBody());
   if (path === '/api/contacts') {
-    if (method === 'GET') return all('SELECT id, name FROM contacts WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
+    if (method === 'GET') {
+      return all('SELECT id, name, accounting_code AS accountingCode FROM contacts WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', shop);
+    }
     if (method === 'POST') {
       const contact = saveContact(shop, await authorizedBody());
       response.statusCode = 201;
@@ -673,16 +675,10 @@ async function route(request, response, path) {
     if (method === 'POST') {
       const data = await authorizedBody();
       const [value, sender, description, recipient] = transferFields(data);
-      const id = transaction(() => {
-        const timestamp = now();
-        const result = run(`
-          INSERT INTO transfers(shop_id, amount, sender, description, recipient, baabroo, user_id, created)
-          VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-        `, shop, value, sender, description, recipient, user.id, timestamp);
-        rememberParty(shop, sender);
-        rememberParty(shop, recipient);
-        return result.lastInsertRowid;
-      });
+      const { lastInsertRowid: id } = run(`
+        INSERT INTO transfers(shop_id, amount, sender, description, recipient, baabroo, user_id, created)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+      `, shop, value, sender, description, recipient, user.id, now());
       response.statusCode = 201;
       return { id };
     }
@@ -700,8 +696,6 @@ async function route(request, response, path) {
         const [value, sender, description, recipient] = transferFields(data, transfer);
         if (value === transfer.amount && sender === transfer.sender && description === transfer.description
             && recipient === transfer.recipient) return { id };
-        if (contactKey(sender) !== contactKey(transfer.sender)) rememberParty(shop, sender);
-        if (contactKey(recipient) !== contactKey(transfer.recipient)) rememberParty(shop, recipient);
         run('UPDATE transfers SET amount = ?, sender = ?, description = ?, recipient = ? WHERE id = ? AND shop_id = ?',
           value, sender, description, recipient, id, shop);
       }

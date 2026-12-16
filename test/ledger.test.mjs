@@ -84,25 +84,32 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/users', { cookie, status: 403 });
     await request('/api/users', { cookie, data: account, status: 403 });
     const { body: contact } = await request('/api/contacts', {
-      cookie, data: { name: 'علی کریمی' }, status: 201,
+      cookie, data: { name: 'علی کریمی', accountingCode: '۰۳۷۰' }, status: 201,
     });
     await request('/api/contacts', { cookie, data: { name: 'علي كريمي' }, status: 409 });
+    const duplicateCode = await request('/api/contacts', {
+      cookie, data: { name: 'فرد دیگر', accountingCode: '٠370' }, status: 409,
+    });
+    assert.match(duplicateCode.body.error, /کد حسابداری/);
+    await request('/api/contacts', { cookie, data: { name: 'فرد دیگر', accountingCode: '37A' }, status: 400 });
     const contactPath = '/api/contacts/' + contact.id;
     await request(contactPath, { cookie, method: 'PATCH', data: { name: 'علی ایرانی' } });
     const { body: contacts } = await request('/api/contacts', { cookie: admin.cookie });
-    assert.deepEqual(contacts, [{ id: contact.id, name: 'علی ایرانی' }]);
+    assert.deepEqual(contacts, [{ id: contact.id, name: 'علی ایرانی', accountingCode: '0370' }]);
+    await request(contactPath, { cookie, method: 'PATCH', data: { name: 'علی ایرانی', accountingCode: '۳۷۱' } });
     const transfer = { amount: '۸۲۴', sender: 'طرف اول نمونه', recipient: 'طرف دوم نمونه', description: 'اسم حساب نمونه' };
     for (const description of [undefined, null, '', '   ', '\u200c\u200d']) {
       const result = await request('/api/transfers', { cookie, data: { ...transfer, description }, status: 400 });
       assert.match(result.body.error, /اسم حساب/);
     }
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '' }, status: 400 });
+    await request('/api/transfers', { cookie, data: { ...transfer, sender: '\u200c' }, status: 400 });
     for (const amount of ['۸٫۲', '۸۲الف', '4,000']) {
       await request('/api/transfers', { cookie, data: { ...transfer, amount }, status: 400 });
     }
     const { body: { id } } = await request('/api/transfers', { cookie, data: transfer, status: 201 });
-    const { body: autoContacts } = await request('/api/contacts', { cookie });
-    assert.deepEqual(autoContacts.map(item => item.name), ['علی ایرانی', transfer.sender, transfer.recipient]);
+    const { body: contactsAfterTransfer } = await request('/api/contacts', { cookie });
+    assert.deepEqual(contactsAfterTransfer, [{ id: contact.id, name: 'علی ایرانی', accountingCode: '371' }]);
     const transferPath = '/api/transfers/' + id;
     const receipts = '/api/transfers/' + id + '/receipts';
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: '' }, status: 400 });
@@ -160,8 +167,6 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await stop();
     const legacy = new DatabaseSync(join(folder, 'test.sqlite'));
     try {
-      legacy.prepare('DELETE FROM contacts WHERE name = ?').run(transfer.sender);
-      legacy.prepare('UPDATE contacts SET deleted_at = ? WHERE name = ?').run('2026-01-01T00:00:00Z', transfer.recipient);
       legacy.exec('PRAGMA user_version = 0');
     } finally {
       legacy.close();
@@ -171,10 +176,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.deepEqual(persistedChat.messages.map(item => item.id), [reply.id]);
     assert.equal(persistedChat.unread, 0);
     const { body: savedContacts } = await request('/api/contacts', { cookie });
-    assert.deepEqual(savedContacts.map(item => item.name), ['علی ایرانی', 'گیرنده دوم', transfer.sender]);
+    assert.deepEqual(savedContacts, [{ id: contact.id, name: 'علی ایرانی', accountingCode: '371' }]);
     await request(contactPath, { cookie, method: 'DELETE', data: {} });
     const { body: remainingContacts } = await request('/api/contacts', { cookie });
-    assert.deepEqual(remainingContacts.map(item => item.name), ['گیرنده دوم', transfer.sender]);
+    assert.deepEqual(remainingContacts, []);
     const { body: [second, first] } = await request('/api/transfers', { cookie: admin.cookie });
     assert.equal(second.recipient, 'گیرنده دوم');
     assert.equal(second.amount, '4000000000000');

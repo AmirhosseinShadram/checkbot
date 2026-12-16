@@ -201,11 +201,11 @@
           <legend>مشخصات حواله</legend>
           <div class="backup-filter-fields">
             <div class="backup-party-field">
-              <label>نام طرف اول<input type="search" name="sender" maxlength="100" placeholder="جست‌وجوی مخاطب" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-sender-suggestions"></label>
+              <label>طرف اول (بستانکار)<input type="search" name="sender" maxlength="100" placeholder="نام یا کد حسابداری" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-sender-suggestions"></label>
               <div id="backup-sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد نام طرف اول" hidden></div>
             </div>
             <div class="backup-party-field">
-              <label>نام طرف دوم<input type="search" name="recipient" maxlength="100" placeholder="جست‌وجوی مخاطب" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-recipient-suggestions"></label>
+              <label>طرف دوم (بدهکار)<input type="search" name="recipient" maxlength="100" placeholder="نام یا کد حسابداری" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="backup-recipient-suggestions"></label>
               <div id="backup-recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد نام طرف دوم" hidden></div>
             </div>
             <label>شرح حواله<input type="search" name="description" maxlength="250"></label>
@@ -352,6 +352,7 @@
     <header><h2 id="contact-title">افزودن مخاطب</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <form id="contact-form">
       <label>نام مخاطب<input name="name" maxlength="100" required autofocus></label>
+      <label>کد حسابداری (اختیاری)<input name="accountingCode" dir="ltr" inputmode="numeric" pattern="[0-9۰-۹٠-٩]{1,30}" maxlength="30" autocomplete="off"></label>
       <button class="primary">ذخیرهٔ مخاطب</button>
     </form>
   </dialog>

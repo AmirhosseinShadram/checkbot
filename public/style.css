@@ -288,12 +288,16 @@ input::placeholder { color: var(--muted); }
 }
 .row {
   cursor: pointer;
-  user-select: none;
-  -webkit-touch-callout: none;
   min-width: min(300px, 100%);
   padding: 0;
   color: inherit;
   text-align: left;
+}
+:is([data-transfer], [data-receipt], .contact-row, .contact-option, .party-option),
+:is([data-transfer], [data-receipt], .contact-row) * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 .row:hover { border-color: var(--highlight-line); }
 .transfer-message {
@@ -456,7 +460,7 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   align-items: end;
   gap: 14px;
 }
-.receipt[tabindex="0"] { cursor: context-menu; user-select: none; -webkit-touch-callout: none; }
+.receipt[tabindex="0"] { cursor: context-menu; }
 .receipt strong { font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
 .receipt p { direction: rtl; }
 .receipt-code { margin-top: 3px; color: var(--muted); font-size: 0.75rem; }
@@ -758,7 +762,18 @@ dialog h2 { font-size: 1rem; }
   background: var(--surface);
 }
 #recipient-suggestions { top: auto; bottom: calc(100% + 4px); }
-.party-option { padding: 8px 11px; cursor: pointer; overflow-wrap: anywhere; }
+.party-option {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
 .party-option + .party-option { border-top: 1px solid var(--line); }
 .party-option:hover, .party-option[aria-selected="true"] { background: var(--highlight); }
 .contact-search { width: 100%; }
@@ -773,6 +788,8 @@ dialog h2 { font-size: 1rem; }
   overflow-wrap: anywhere;
 }
 .contact-row + .contact-row { border-top: 1px solid var(--line); }
+.contact-identity { display: grid; }
+.contact-identity small { color: var(--muted); }
 .contact-actions { display: flex; gap: 6px; }
 .contact-actions .danger-text { color: var(--danger-text); }
 .contact-empty { padding-block: 9px; color: var(--muted); }
@@ -788,6 +805,7 @@ dialog h2 { font-size: 1rem; }
   color: inherit;
   text-align: start;
   overflow-wrap: anywhere;
+  touch-action: manipulation;
 }
 .contact-option + .contact-option { margin-top: 5px; }
 .contact-option:hover { background: var(--highlight); }

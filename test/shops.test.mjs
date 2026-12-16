@@ -117,10 +117,13 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('receipts/' + receipt.id, two, mutate('DELETE'));
     await api('receipts/' + receipt.id, two, mutate('PATCH'));
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'heart', active: true }, status: 404 });
-    const contact = (await api('contacts', one)).body[0];
+    assert.deepEqual((await api('contacts', one)).body, []);
+    const { body: contact } = await api('contacts', one, {
+      data: { name: 'فروشنده', accountingCode: '370' }, status: 201,
+    });
     await api('contacts/' + contact.id, two, mutate('PATCH', 404, { name: 'نام دیگر' }));
     await api('contacts/' + contact.id, two, mutate('DELETE'));
-    await api('contacts', two, { data: { name: contact.name }, status: 201 });
+    await api('contacts', two, { data: { name: 'فروشنده', accountingCode: '370' }, status: 201 });
 
     const { body: message } = await api('chat/messages', one, {
       data: { clientId: '00000000-0000-4000-8000-000000000001', message: 'پیام خصوصی' }, status: 201,

@@ -1,11 +1,6 @@
-import { contactKey } from './contact-name.js';
+import { contactKey, normalizeDigits as digits } from './contact-name.js';
 
 const scale = 1000000000n;
-
-function digits(value) {
-  return value.replace(/[۰-۹]/g, digit => String(digit.charCodeAt(0) - 1776))
-    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632));
-}
 
 function searchAmount(value) {
   const normalized = digits(value).replace(/[,٬\s]/g, '').replace('٫', '.');
@@ -225,7 +220,9 @@ function telegramDownloadBridge() {
   };
 }
 
-export function createBackup({ readTransfers, restore, transferPreview, node, money, number, dayKey, solarDate, time, weekday }) {
+export function createBackup({
+  readTransfers, contactNameByCode, restore, transferPreview, node, money, number, dayKey, solarDate, time, weekday,
+}) {
   const page = document.querySelector('#backup');
   const inputs = [...page.querySelectorAll('#backup-filters input')];
   const from = page.querySelector('#backup-date-from');
@@ -320,12 +317,21 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     return section;
   }
 
+  function partyFilter(field, value) {
+    const selected = page.querySelector(`[name="${field}"]`).dataset.selectedContact;
+    const name = selected === value ? selected : contactNameByCode(value);
+    const term = contactKey(digits(name ?? value));
+    const matches = name === undefined ? party => textMatch(party, term)
+      : party => contactKey(digits(party)) === term;
+    return { term, matches };
+  }
+
   function render() {
     const filters = Object.fromEntries(inputs.map(input => [input.name, input.value.trim()]));
     const start = from.dataset.day || '';
     const end = to.dataset.day || '';
-    const sender = contactKey(digits(filters.sender));
-    const recipient = contactKey(digits(filters.recipient));
+    const sender = partyFilter('sender', filters.sender);
+    const recipient = partyFilter('recipient', filters.recipient);
     const description = contactKey(digits(filters.description));
     const tracking = contactKey(digits(filters.trackingCode));
     const transferAmount = filters.transferAmount ? searchAmount(filters.transferAmount) : undefined;
@@ -334,7 +340,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     const invalidTransfer = transferAmount === null;
     const invalidReceipt = receiptAmount === null;
     const receiptFilter = Boolean(tracking) || receiptAmount !== undefined;
-    const hasFilter = Boolean(start || end || sender || recipient || description || receiptFilter
+    const hasFilter = Boolean(start || end || sender.term || recipient.term || description || receiptFilter
       || transferAmount !== undefined);
     from.setAttribute('aria-invalid', String(reversed));
     to.setAttribute('aria-invalid', String(reversed));
@@ -359,7 +365,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     for (const transfer of transfers) {
       const day = dayKey.format(new Date(transfer.created));
       if ((start && day < start) || (end && day > end)) continue;
-      if (!textMatch(transfer.sender, sender) || !textMatch(transfer.recipient, recipient)
+      if (!sender.matches(transfer.sender) || !recipient.matches(transfer.recipient)
           || !textMatch(transfer.description, description)) continue;
       if (transferAmount !== undefined && BigInt(transfer.amount) !== transferAmount) continue;
       let matchedReceipts;
@@ -372,7 +378,7 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
     }
     const fragment = document.createDocumentFragment();
     const highlighted = {
-      sender, recipient, description, tracking,
+      sender: sender.term, recipient: recipient.term, description, tracking,
       date: Boolean(start || end),
       transferAmount: transferAmount !== undefined,
       receiptAmount: receiptAmount !== undefined,
@@ -623,7 +629,10 @@ export function createBackup({ readTransfers, restore, transferPreview, node, mo
 
   for (const input of inputs) input.addEventListener('input', render);
   function clear() {
-    for (const input of inputs) input.value = '';
+    for (const input of inputs) {
+      input.value = '';
+      delete input.dataset.selectedContact;
+    }
     render();
   }
   return {
