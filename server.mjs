@@ -227,11 +227,12 @@ function editShopUser(shop, id, role, data) {
 }
 
 function amount(value) {
-  const normalized = normalizeDigits(field(value, 'مبلغ', 40));
-  if (!/^\d{1,18}$/.test(normalized)) {
-    fail(400, 'مبلغ را فقط با رقم و بدون اعشار یا جداکننده وارد کنید.');
+  const normalized = normalizeDigits(field(value, 'مبلغ', 40)).replace('٫', '.');
+  if (!/^\d{1,18}(?:\.\d{1,9})?$/.test(normalized)) {
+    fail(400, 'مبلغ را با رقم و حداکثر یک نقطه وارد کنید؛ مثلاً ۱۲۵.۵۰۰');
   }
-  const scaledAmount = BigInt(normalized) * 1000000000n;
+  const [whole, fraction = ''] = normalized.split('.');
+  const scaledAmount = BigInt(whole + fraction.padEnd(9, '0'));
   if (scaledAmount <= 0n) fail(400, 'مبلغ باید بیشتر از صفر باشد.');
   return String(scaledAmount);
 }

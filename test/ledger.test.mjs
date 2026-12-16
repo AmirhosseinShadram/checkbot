@@ -110,7 +110,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     }
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '' }, status: 400 });
     await request('/api/transfers', { cookie, data: { ...transfer, sender: '\u200c' }, status: 400 });
-    for (const amount of ['۸٫۲', '۸۲الف', '4,000']) {
+    for (const amount of ['۸۲الف', '4,000', '۱۲۵..۵۰۰', '۰.۰۰۰', '۱.۰۰۰۰۰۰۰۰۰۱']) {
       await request('/api/transfers', { cookie, data: { ...transfer, amount }, status: 400 });
     }
     const { body: { id } } = await request('/api/transfers', { cookie, data: transfer, status: 201 });
@@ -123,7 +123,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, recipient: 'بدهکار تازه', description: '' } });
     assert.equal((await request('/api/transfers', { cookie })).body[0].description, 'بدهکار تازه');
     await request(receipts, { cookie, data: { amount: '۰' }, status: 400 });
-    await request(receipts, { cookie, data: { amount: '۵٫۲' }, status: 400 });
+    await request(receipts, { cookie, data: { amount: '۵.۲.۱' }, status: 400 });
     await request(receipts, { cookie, data: { amount: '۴۹۹', note: 'فیش اول', trackingCode: '00042' }, status: 201 });
     for (const amount of ['٣٠٠', '25']) await request(receipts, { cookie, data: { amount }, status: 201 });
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: 'شرح ویرایش‌شده' } });
@@ -256,8 +256,18 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request(userPath, { cookie: admin.cookie, method: 'PATCH', data: { ...editedAccount, username: 'admin' }, status: 409 });
     await request(userPath, { cookie: admin.cookie, method: 'PATCH', data: editedAccount });
     assert.equal((await request('/api/me', { cookie })).body.name, editedAccount.name);
-    const historical = await request('/api/transfers', { cookie, data: transfer, status: 201 });
-    await request('/api/transfers/' + historical.body.id + '/receipts', { cookie, data: { amount: '۱' }, status: 201 });
+    const historical = await request('/api/transfers', {
+      cookie, data: { ...transfer, amount: '۱۲۵.۵۰۰' }, status: 201,
+    });
+    const historicalPath = '/api/transfers/' + historical.body.id;
+    const { body: fractionalReceipt } = await request(historicalPath + '/receipts', {
+      cookie, data: { amount: '٠٫٠٠٠٠٠٠٠٠١' }, status: 201,
+    });
+    const { body: [fractionalTransfer] } = await request('/api/transfers', { cookie });
+    assert.equal(fractionalTransfer.amount, '125500000000');
+    assert.equal(fractionalTransfer.receipts[0].amount, '1');
+    await request(historicalPath, { cookie, method: 'PATCH', data: { ...transfer, amount: '١٢٦٫٥٠٠' } });
+    await request('/api/receipts/' + fractionalReceipt.id, { cookie, method: 'PATCH', data: { amount: '125.500' } });
     const newPassword = 'another-test-password-789';
     await request(userPath + '/password', { cookie: admin.cookie, data: {}, status: 400 });
     await request(userPath + '/password', { cookie: admin.cookie, data: { password: newPassword } });
@@ -272,7 +282,9 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const { body: ledgerAfterAccountDelete } = await request('/api/transfers', { cookie: admin.cookie });
     const retained = ledgerAfterAccountDelete.find(item => item.id === historical.body.id);
     assert.equal(retained.author, editedAccount.name);
+    assert.equal(retained.amount, '126500000000');
     assert.equal(retained.receipts.length, 1);
+    assert.equal(retained.receipts[0].amount, '125500000000');
     const archive = {
       version: 1,
       transfers: [{
@@ -313,6 +325,8 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(restoredLedger.length, ledgerAfterAccountDelete.length + 1);
     const loaded = restoredLedger.find(item => item.backup_key === secondSource.key);
     assert.equal(loaded.author, retained.author);
+    assert.equal(loaded.amount, retained.amount);
+    assert.equal(loaded.receipts[0].amount, retained.receipts[0].amount);
     assert.equal(loaded.receipts[0].tracking_code, '00007');
     assert.equal(loaded.created, secondSource.created);
     const { body: oldFormat } = await importArchive({ version: 0, transfers: [original] });

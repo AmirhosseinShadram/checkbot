@@ -16,7 +16,6 @@ const solarDate = new Intl.DateTimeFormat('fa-IR', {
   calendar: 'persian', year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
 });
 const unit = 1000000000n;
-const amountPattern = '[0-9۰-۹٠-٩]{1,18}';
 let transfers = [];
 let dailyTransfers = [];
 let shownDay = '';
@@ -25,7 +24,6 @@ let users = [];
 let selected = null;
 const ledgerFilters = new Set();
 let editing = null;
-let editingAmount = '';
 let editingReceipt = null;
 let deleting = null;
 let menuRow = null;
@@ -55,7 +53,7 @@ function money(value, grouped = true) {
   const absolute = amount < 0n ? -amount : amount;
   const fraction = String(absolute % unit).padStart(9, '0').replace(/0+$/, '');
   return (amount < 0n ? '−' : '') + (grouped ? number : ungroupedNumber).format(absolute / unit)
-    + (fraction ? '٫' + fraction.replace(/\d/g, digit => number.format(Number(digit))) : '');
+    + (fraction ? '.' + fraction.padEnd(3, '0').replace(/\d/g, digit => number.format(Number(digit))) : '');
 }
 
 function notify(message) {
@@ -849,13 +847,14 @@ function renderDetail() {
   const form = node('form', undefined, 'receipt-form');
   const input = node('input');
   input.name = 'amount';
-  input.inputMode = 'numeric';
-  input.pattern = amountPattern;
-  input.title = 'فقط رقم، بدون اعشار و جداکننده';
-  input.maxLength = 18;
+  const receiptAmount = receiptEditForm.elements.amount;
+  input.inputMode = receiptAmount.inputMode;
+  input.pattern = receiptAmount.pattern;
+  input.title = receiptAmount.title;
+  input.maxLength = receiptAmount.maxLength;
   input.required = true;
-  input.placeholder = 'مبلغ فیش';
-  input.setAttribute('aria-label', input.placeholder);
+  input.placeholder = 'مبلغ فیش (مثلاً ۱۲۵.۵۰۰)';
+  input.setAttribute('aria-label', 'مبلغ فیش (میلیون تومان)');
   const code = node('input');
   code.name = 'trackingCode';
   code.dir = 'auto';
@@ -1061,19 +1060,13 @@ const receiptEditForm = $('#receipt-edit-form');
 const actions = $('#transfer-actions');
 const messageSelector = '[data-transfer], [data-receipt]';
 
-function setEditableAmount(input, value) {
-  input.value = value;
-  input.pattern = value.includes('٫') ? `(?:${amountPattern}|${value})` : amountPattern;
-}
-
 function openTransferForm(transfer = null) {
   editing = transfer?.id ?? null;
-  editingAmount = transfer ? money(transfer.amount, false) : '';
   transferForm.reset();
-  setEditableAmount(transferForm.elements.amount, editingAmount);
   $('#transfer-title').textContent = transfer ? 'ویرایش حواله' : 'ثبت حواله بانکی';
   transferForm.querySelector('[type="submit"]').textContent = transfer ? 'ذخیرهٔ تغییرات' : 'ثبت حواله';
   if (transfer) {
+    transferForm.elements.amount.value = money(transfer.amount, false);
     for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
   }
   transferDialog.showModal();
@@ -1254,9 +1247,8 @@ $('#edit-transfer').addEventListener('click', () => {
   if (action.resource === 'transfers') {
     openTransferForm(action.item);
   } else {
-    const original = money(action.item.amount, false);
-    editingReceipt = { id: action.item.id, original };
-    setEditableAmount(receiptEditForm.elements.amount, original);
+    editingReceipt = action.item.id;
+    receiptEditForm.elements.amount.value = money(action.item.amount, false);
     receiptEditForm.elements.trackingCode.value = action.item.tracking_code;
     $('#receipt-dialog').showModal();
   }
@@ -1451,17 +1443,13 @@ bindForm($('#shop-member-delete-form'), async () => {
 bindForm($('#login-form'), data => api('login', data), showWorkspace);
 bindForm(transferForm, data => {
   if (editing === null) return api('transfers', data);
-  if (data.amount === editingAmount) delete data.amount;
   return api('transfers/' + editing, data, 'PATCH');
 }, async () => {
   const created = editing === null;
   await loadTransfers();
   if (created) scrollToLatestTransfer();
 });
-bindForm(receiptEditForm, data => {
-  if (data.amount === editingReceipt.original) delete data.amount;
-  return api('receipts/' + editingReceipt.id, data, 'PATCH');
-}, async ({ id }) => {
+bindForm(receiptEditForm, data => api('receipts/' + editingReceipt, data, 'PATCH'), async ({ id }) => {
   await loadTransfers();
   $(`[data-receipt="${id}"]`)?.focus();
 });
