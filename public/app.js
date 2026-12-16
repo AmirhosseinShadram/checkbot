@@ -89,68 +89,6 @@ function node(tag, text, className) {
   return element;
 }
 
-function setupAmountKeypad(input) {
-  if (!matchMedia('(pointer: coarse)').matches) return;
-  const entry = input.closest('.amount-entry');
-  const keypad = node('div', undefined, 'amount-keypad');
-  keypad.hidden = true;
-  keypad.setAttribute('role', 'group');
-  keypad.setAttribute('aria-label', 'صفحه‌کلید مبلغ');
-  input.inputMode = 'none';
-
-  function closeKeypad() {
-    if (entry.contains(document.activeElement)) document.activeElement.blur();
-    keypad.hidden = true;
-  }
-
-  function enterKey(key) {
-    if (key === 'done') {
-      closeKeypad();
-      return;
-    }
-
-    const { value, selectionStart, selectionEnd } = input;
-    let start = selectionStart;
-    const end = selectionEnd;
-    let text = key;
-    if (key === 'delete') {
-      if (start === end) start = Math.max(0, start - 1);
-      text = '';
-    } else if (key === '.') {
-      if (/[.٫]/.test(value.slice(0, start) + value.slice(end))) return;
-      if (start === 0) text = '۰.';
-    }
-    if (value.length - (end - start) + text.length > input.maxLength) return;
-    input.setRangeText(text, start, end, 'end');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-
-  for (const key of ['۷', '۸', '۹', 'delete', '۴', '۵', '۶', '۱', '۲', '۳', '.', '۰', 'done']) {
-    const label = key === 'delete' ? '⌫' : key === 'done' ? 'انجام' : key;
-    const button = node('button', label, key === 'done' ? 'primary' : undefined);
-    button.type = 'button';
-    if (key === '۰') button.classList.add('amount-keypad-zero');
-    if (key === 'delete') button.setAttribute('aria-label', 'حذف رقم');
-    if (key === '.') button.setAttribute('aria-label', 'نقطه');
-    button.addEventListener('click', () => enterKey(key));
-    keypad.append(button);
-  }
-  keypad.addEventListener('pointerdown', event => event.preventDefault());
-  entry.append(keypad);
-  const showKeypad = () => { keypad.hidden = false; };
-  input.addEventListener('focus', showKeypad);
-  input.addEventListener('click', showKeypad);
-  entry.addEventListener('focusout', event => {
-    if (!entry.contains(event.relatedTarget)) keypad.hidden = true;
-  });
-  entry.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || keypad.hidden) return;
-    event.preventDefault();
-    closeKeypad();
-  });
-  input.form.closest('dialog')?.addEventListener('close', closeKeypad);
-}
-
 function bindForm(form, save, refresh) {
   const error = node('p', '', 'form-error');
   error.setAttribute('role', 'alert');
@@ -907,10 +845,12 @@ function renderDetail() {
     return entry;
   }, dayKey.format(new Date(transfer.created))));
   const form = node('form', undefined, 'receipt-form');
+  form.autocomplete = 'off';
   const input = node('input');
   input.name = 'amount';
+  input.autocomplete = 'off';
   const receiptAmount = receiptEditForm.elements.amount;
-  input.inputMode = 'decimal';
+  input.inputMode = receiptAmount.inputMode;
   input.pattern = receiptAmount.pattern;
   input.title = receiptAmount.title;
   input.maxLength = receiptAmount.maxLength;
@@ -924,10 +864,7 @@ function renderDetail() {
   code.autocomplete = 'off';
   code.placeholder = 'کد پیگیری (اختیاری)';
   code.setAttribute('aria-label', code.placeholder);
-  const amountEntry = node('div', undefined, 'amount-entry');
-  amountEntry.append(input);
-  form.append(amountEntry, code, node('button', 'ثبت فیش', 'primary'));
-  setupAmountKeypad(input);
+  form.append(input, code, node('button', 'ثبت فیش', 'primary'));
   bindForm(form, data => api('transfers/' + transfer.id + '/receipts', data), async () => {
     if (mobileReceiptView.matches && form.contains(document.activeElement)) document.activeElement.blur();
     await loadTransfers();
@@ -1122,8 +1059,6 @@ const partySuggestions = [...transferForm.querySelectorAll('[aria-autocomplete="
 const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-autocomplete="list"]')]
   .map(input => setupPartySuggestions(input, true));
 const receiptEditForm = $('#receipt-edit-form');
-setupAmountKeypad(transferForm.elements.amount);
-setupAmountKeypad(receiptEditForm.elements.amount);
 const actions = $('#transfer-actions');
 const messageSelector = '[data-transfer], [data-receipt]';
 
