@@ -298,7 +298,10 @@ export function createBackup({
       ' · ', time.format(new Date(transfer.created)));
     const preview = transferPreview(transfer, { highlighted, timestamp: date, interactive: false });
     preview.classList.add('backup-transfer-preview');
-    section.append(preview);
+    const open = node('a', 'باز کردن حواله', 'outline backup-open-transfer');
+    open.id = 'backup-transfer-' + transfer.id;
+    open.href = '/?transfer=' + transfer.id;
+    section.append(preview, open);
 
     if (transfer.receipts.length) {
       const details = node('details', undefined, 'backup-result-receipts');

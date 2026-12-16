@@ -140,6 +140,10 @@ function setupAmountKeypad(input) {
     keypad.append(button);
   }
   keypad.addEventListener('pointerdown', event => event.preventDefault());
+  const submit = input.form.querySelector('button[type="submit"], button:not([type])');
+  submit?.addEventListener('pointerdown', event => {
+    if (document.activeElement === input) event.preventDefault();
+  });
   entry.append(keypad);
   const showKeypad = () => { keypad.hidden = false; };
   input.addEventListener('focus', showKeypad);
@@ -295,19 +299,29 @@ function showWorkspacePage(url, mode) {
   const visible = selected === null ? screen : $('#detail');
   if (mode !== 'initial') visible.classList.add('screen-enter');
   if (selected !== null) {
+    const back = $('#back-to-ledger');
+    const backLabel = history.state?.fromBackup ? 'بازگشت به نتایج بک‌آپ' : 'بازگشت به حواله‌ها';
+    back.setAttribute('aria-label', backLabel);
+    back.title = backLabel;
     window.scrollTo(0, 0);
-    $('#back-to-ledger').focus({ preventScroll: true });
+    back.focus({ preventScroll: true });
   } else {
+    const position = path === '/backup' && mode === 'pop' ? history.state?.backupPosition : null;
+    const result = position && document.getElementById(position.resultId);
     if (path === '/') scrollToLatestTransfer();
+    else if (position) {
+      const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
+      window.scrollTo(0, top);
+    }
     else window.scrollTo(0, 0);
     if (mode !== 'initial') {
       visible.tabIndex = -1;
-      visible.focus({ preventScroll: true });
+      (result || visible).focus({ preventScroll: true });
     }
   }
 }
 
-async function navigateWorkspace(url, mode) {
+async function navigateWorkspace(url, mode, backupPosition = null) {
   navigation?.abort();
   const controller = new AbortController();
   navigation = controller;
@@ -322,7 +336,10 @@ async function navigateWorkspace(url, mode) {
       if (mode === 'push') return;
     }
     if (signal.aborted) return;
-    if (mode === 'push' && url.href !== location.href) history.pushState(null, '', url);
+    if (mode === 'push' && url.href !== location.href) {
+      if (backupPosition) history.replaceState({ ...history.state, backupPosition }, '');
+      history.pushState(backupPosition ? { fromBackup: true } : null, '', url);
+    }
     showWorkspacePage(url, mode);
   } finally {
     if (navigation === controller) {
@@ -341,7 +358,10 @@ workspace.addEventListener('click', event => {
   if (url.origin !== location.origin || url.hash || !routes.has(url.pathname)) return;
   event.preventDefault();
   if (url.href === location.href && workspacePath === url.pathname && selected === null && !navigation) return;
-  navigateWorkspace(url, 'push');
+  const backupPosition = workspacePath === '/backup' && link.classList.contains('backup-open-transfer')
+    ? { resultId: link.id, offset: link.getBoundingClientRect().top, scrollY: window.scrollY }
+    : null;
+  navigateWorkspace(url, 'push', backupPosition);
 });
 window.addEventListener('popstate', () => {
   const url = new URL(location.href);
@@ -915,7 +935,14 @@ function renderDetail() {
     entry.append(receiptMessage(receipt));
     return entry;
   }, dayKey.format(new Date(transfer.created))));
-  const messages = [dateDivider(transfer.created), transferPreview(transfer), receipts];
+  const preview = transferPreview(transfer);
+  if (transfer.canEdit) {
+    const card = preview.querySelector('.original-message');
+    card.dataset.transfer = transfer.id;
+    card.tabIndex = 0;
+    card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+  }
+  const messages = [dateDivider(transfer.created), preview, receipts];
   const existingForm = conversation.querySelector('.receipt-form');
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
@@ -953,9 +980,6 @@ function createReceiptForm(transferId) {
   amountEntry.append(input);
   const submit = node('button', 'ثبت فیش', 'primary');
   submit.type = 'submit';
-  submit.addEventListener('pointerdown', event => {
-    if (useAmountKeypad && document.activeElement === input) event.preventDefault();
-  });
   form.append(amountEntry, code, submit);
   setupAmountKeypad(input);
   form.addEventListener('focusin', event => {
@@ -1389,7 +1413,10 @@ transferList.addEventListener('click', event => {
   renderDetail();
   $('#ledger').classList.remove('screen-enter');
   $('#detail').classList.add('screen-enter');
-  $('#back-to-ledger').focus();
+  const back = $('#back-to-ledger');
+  back.setAttribute('aria-label', 'بازگشت به حواله‌ها');
+  back.title = 'بازگشت به حواله‌ها';
+  back.focus();
 });
 const ledgerFilterMenu = $('#ledger-filter');
 $('.ledger-filter-panel').addEventListener('change', event => {
@@ -1416,6 +1443,10 @@ ledgerFilterMenu.addEventListener('keydown', event => {
   ledgerFilterMenu.querySelector('summary').focus();
 });
 $('#back-to-ledger').addEventListener('click', () => {
+  if (history.state?.fromBackup) {
+    history.back();
+    return;
+  }
   const previous = selected;
   selected = null;
   renderDetail();
@@ -1565,9 +1596,17 @@ bindForm(receiptEditForm, data => api('receipts/' + editingReceipt, data, 'PATCH
   await loadTransfers();
   $(`[data-receipt="${id}"]`)?.focus();
 });
-bindForm($('#delete-form'), () => api(deleting.resource + '/' + deleting.item.id, {}, 'DELETE'), async () => {
+bindForm($('#delete-form'), async () => {
+  const action = deleting;
+  await api(action.resource + '/' + action.item.id, {}, 'DELETE');
+  return action;
+}, async action => {
+  if (action.resource === 'transfers' && selected === action.item.id && history.state?.fromBackup) {
+    history.back();
+    return;
+  }
   await loadTransfers();
-  (deleting.resource === 'receipts' ? $('.receipt-form input') : $('#new-transfer'))?.focus();
+  (action.resource === 'receipts' ? $('.receipt-form input') : $('#new-transfer'))?.focus();
 });
 bindForm(userForm, async data => {
   const mode = userDialogMode;
