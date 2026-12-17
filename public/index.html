@@ -47,7 +47,7 @@
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/>
           </svg>
-          <span>بک‌آپ</span>
+          <span>جست‌وجو</span>
         </a></li>
         <li><a href="/section-5">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -176,14 +176,14 @@
       </div>
     </main>
     <main id="backup" class="settings backup-page" hidden>
-      <header><h1>بک‌آپ حواله و فیش</h1><div class="settings-actions">
-        <button id="backup-import" class="outline" type="button">وارد کردن فایل HTML</button>
-        <button id="backup-export" class="outline" type="button" disabled>دانلود نتایج HTML</button>
+      <header><h1>جست‌وجوی حواله و فیش</h1><div class="settings-actions" role="group" aria-label="ابزارهای بک‌آپ">
+        <button id="backup-import" class="outline" type="button">وارد کردن بک‌آپ</button>
+        <button id="backup-export" class="outline" type="button" disabled>بک‌آپ نتایج</button>
         <button id="backup-export-today" class="primary" type="button">بک‌آپ امروز</button>
       </div></header>
       <p id="backup-today-status" class="user-empty" role="status" hidden></p>
       <p id="backup-import-result" class="user-empty" role="status" hidden></p>
-      <div id="backup-filters" class="backup-filters" role="group" aria-label="فیلترهای بک‌آپ">
+      <div id="backup-filters" class="backup-filters" role="group" aria-label="فیلترهای جست‌وجو">
         <fieldset class="backup-filter-group backup-date-group">
           <legend>تاریخ ثبت حواله</legend>
           <div class="backup-filter-fields">
@@ -228,8 +228,8 @@
     </main>
     <main id="daily" class="settings daily" hidden>
       <header><h1>جمع روز</h1><time id="daily-date" class="daily-date" lang="en" dir="ltr"></time></header>
-      <label for="daily-search">جست‌وجوی شرح حواله
-        <input id="daily-search" type="search" placeholder="شرح حواله را بنویسید">
+      <label for="daily-search">جست‌وجو در جمع روز
+        <input id="daily-search" type="search" placeholder="اسم حساب یا نام بستانکار و بدهکار">
       </label>
       <div id="daily-summary" class="daily-summary" aria-live="polite" hidden>
         <div class="daily-total"><span>مبلغ حواله‌های امروز</span><bdi id="daily-expected">۰</bdi></div>

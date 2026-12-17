@@ -56,7 +56,7 @@ const routes = new Map([
 const resultBackLabels = new Map([
   ['/', 'بازگشت به حواله‌ها'],
   ['/reports', 'بازگشت به جمع روز'],
-  ['/backup', 'بازگشت به نتایج بک‌آپ'],
+  ['/backup', 'بازگشت به نتایج جست‌وجو'],
   ['/section-5', 'بازگشت به گزارش'],
 ]);
 
@@ -243,7 +243,6 @@ function showLogin() {
   navigation = null;
   workspaceUser = null;
   workspacePath = null;
-  workspace.classList.remove('navigating');
   chat.stop();
   reportCalendar.clear($('#backup'));
   backup.reset();
@@ -382,7 +381,6 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
   const controller = new AbortController();
   navigation = controller;
   const { signal } = controller;
-  workspace.classList.add('navigating');
   try {
     try {
       await loadWorkspacePage(url.pathname, signal);
@@ -395,10 +393,7 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
     if (mode === 'push' && url.href !== location.href) pushWorkspaceEntry(url, resultPosition);
     showWorkspacePage(url, mode);
   } finally {
-    if (navigation === controller) {
-      navigation = null;
-      workspace.classList.remove('navigating');
-    }
+    if (navigation === controller) navigation = null;
   }
 }
 
@@ -814,13 +809,9 @@ function renderDaily() {
   $('#daily-date').dateTime = shownDay;
   $('#daily-date').textContent = dayLabel.format(now);
   $('#daily-date').title = fullDate.format(now);
-  const search = contactKey($('#daily-search').value);
+  const search = contactKey(normalizeDigits($('#daily-search').value));
   const results = $('#daily-results');
-  $('#daily-summary').hidden = !search;
-  if (!search) {
-    results.replaceChildren();
-    return;
-  }
+  $('#daily-summary').hidden = false;
 
   const today = [];
   const otherDays = [];
@@ -831,7 +822,8 @@ function renderDaily() {
   let hasRemaining = false;
   let hasShortage = false;
   for (const transfer of dailyTransfers) {
-    if (!contactKey(transfer.description).includes(search)) continue;
+    if (search && ![transfer.description, transfer.sender, transfer.recipient]
+      .some(value => contactKey(normalizeDigits(value)).includes(search))) continue;
     const createdToday = dayKey.format(new Date(transfer.created)) === shownDay;
     const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === shownDay);
     if (!createdToday && receipts.length === 0) continue;
@@ -873,7 +865,10 @@ function renderDaily() {
   const groups = [];
   if (today.length) groups.push(dailyTransferGroup('حواله‌های ثبت‌شده امروز', today, false));
   if (otherDays.length) groups.push(dailyTransferGroup('دریافت امروز بابت حواله‌های روزهای دیگر', otherDays, true));
-  if (!groups.length) groups.push(node('p', 'حواله یا فیشی با این شرح برای امروز پیدا نشد.', 'contact-empty'));
+  if (!groups.length) {
+    const empty = search ? 'حواله یا فیشی مطابق جست‌وجو برای امروز پیدا نشد.' : 'برای امروز حواله یا فیشی ثبت نشده است.';
+    groups.push(node('p', empty, 'contact-empty'));
+  }
   results.replaceChildren(...groups);
 }
 

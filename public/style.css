@@ -101,18 +101,6 @@ input::placeholder { color: var(--muted); }
   background: radial-gradient(ellipse at 0% 0%, var(--glow) 0%, var(--canvas) 54%) fixed;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #workspace.navigating::after {
-    content: '';
-    position: fixed;
-    z-index: 3;
-    inset: 0 0 auto;
-    height: 2px;
-    pointer-events: none;
-    background: var(--highlight-text);
-    animation: navigation-progress 180ms ease-out 120ms both;
-  }
-  @keyframes navigation-progress { from { opacity: 0; } to { opacity: 1; } }
-
   :where(button, .nav-links a, a.outline, summary) {
     transition: scale 160ms cubic-bezier(.2, .75, .3, 1);
   }
