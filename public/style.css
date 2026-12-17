@@ -519,8 +519,7 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
 }
 .receipt-form .form-error { grid-column: 1 / -1; }
 .amount-entry { display: grid; min-width: 0; gap: 7px; }
-.amount-controls > input { width: 100%; }
-.amount-entry input { direction: ltr; text-align: right; }
+.amount-controls > input { width: 100%; direction: ltr; text-align: right; }
 .amount-keypad {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1225,4 +1224,4 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   #workspace.has-chat-launch ~ #status { bottom: calc(var(--bottom-nav) + 69px); }
 }
 .amount-entry input[inputmode="none"] { font-size: max(1rem, 16px); }
-.receipt-form .amount-entry:has(.amount-keypad:not([hidden])) { grid-column: 1 / -1; }
+.receipt-form:has(input[inputmode="none"]) { grid-template-columns: minmax(0, 1fr); }

@@ -98,6 +98,9 @@ function node(tag, text, className) {
 function setupAmountKeypad(input) {
   if (!useAmountKeypad) return;
   const entry = input.closest('.amount-entry');
+  const form = input.form;
+  const submit = form.querySelector('button[type="submit"], button:not([type])');
+  const receiptSubmit = form.classList.contains('receipt-form') ? submit : null;
   const keypad = node('div', undefined, 'amount-keypad');
   keypad.hidden = true;
   keypad.setAttribute('role', 'group');
@@ -108,12 +111,20 @@ function setupAmountKeypad(input) {
 
   function showKeypad() {
     keypad.hidden = false;
-    if (input.form.classList.contains('receipt-form')) requestAnimationFrame(revealLatestReceipt);
+    if (receiptSubmit) {
+      if (receiptSubmit.parentElement !== keypad) keypad.append(receiptSubmit);
+      requestAnimationFrame(revealLatestReceipt);
+    }
+  }
+
+  function hideKeypad() {
+    keypad.hidden = true;
+    if (receiptSubmit?.parentElement === keypad) entry.after(receiptSubmit);
   }
 
   function closeKeypad() {
     if (entry.contains(document.activeElement)) document.activeElement.blur();
-    keypad.hidden = true;
+    hideKeypad();
   }
 
   function enterKey(key) {
@@ -141,7 +152,9 @@ function setupAmountKeypad(input) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
-  for (const key of ['۷', '۸', '۹', 'delete', '۴', '۵', '۶', '۱', '۲', '۳', '.', '۰', 'done']) {
+  const keys = ['۷', '۸', '۹', 'delete', '۴', '۵', '۶', '۱', '۲', '۳', '.', '۰'];
+  if (!receiptSubmit) keys.push('done');
+  for (const key of keys) {
     const label = key === 'delete' ? '⌫' : key === 'done' ? 'انجام' : key;
     const button = node('button', label, key === 'done' ? 'primary' : undefined);
     button.type = 'button';
@@ -162,22 +175,26 @@ function setupAmountKeypad(input) {
     event.preventDefault();
     enterKey(key);
   });
-  const submit = input.form.querySelector('button[type="submit"], button:not([type])');
   submit?.addEventListener('pointerdown', event => {
-    if (!keypad.hidden && document.activeElement === input) event.preventDefault();
+    const active = document.activeElement;
+    if ((!keypad.hidden && active === input) || (receiptSubmit && active === form.elements.trackingCode)) {
+      event.preventDefault();
+    }
   });
   entry.append(keypad);
   input.addEventListener('focus', showKeypad);
   input.addEventListener('click', showKeypad);
   entry.addEventListener('focusout', event => {
-    if (!entry.contains(event.relatedTarget)) keypad.hidden = true;
+    if (!entry.contains(event.relatedTarget) || (receiptSubmit && event.relatedTarget === form.elements.trackingCode)) {
+      hideKeypad();
+    }
   });
   entry.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || keypad.hidden) return;
     event.preventDefault();
     closeKeypad();
   });
-  input.form.closest('dialog')?.addEventListener('close', closeKeypad);
+  form.closest('dialog')?.addEventListener('close', closeKeypad);
 }
 
 function bindForm(form, save, refresh) {
@@ -1020,7 +1037,12 @@ function createReceiptForm(transferId) {
   amountEntry.append(controls);
   const submit = node('button', 'ثبت فیش', 'primary');
   submit.type = 'submit';
-  form.append(amountEntry, code, submit);
+  if (useAmountKeypad) {
+    amountEntry.append(code);
+    form.append(amountEntry, submit);
+  } else {
+    form.append(amountEntry, code, submit);
+  }
   setupAmountKeypad(input);
   form.addEventListener('focusin', event => {
     if (event.target === input || event.target === code) requestAnimationFrame(revealLatestReceipt);
