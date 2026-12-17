@@ -706,7 +706,8 @@ function transferItem(card, transfer) {
 }
 
 function renderTransferBalance(item, transfer) {
-  const container = item.querySelector(':scope > :is(.row, .receipt-transfer) > .reactions') ?? item;
+  const reportBalance = item.querySelector('.report-balance');
+  const container = reportBalance ?? item.querySelector(':scope > :is(.row, .receipt-transfer) > .reactions') ?? item;
   container.querySelector(':scope > .balance-badge')?.remove();
   const difference = deposited(transfer) - BigInt(transfer.amount);
   if (difference !== 0n) {
@@ -717,6 +718,8 @@ function renderTransferBalance(item, transfer) {
     badge.dir = 'rtl';
     badge.append(node('bdi', money(excess ? difference : -difference)));
     container.append(badge);
+  } else if (reportBalance) {
+    container.append(node('span', 'تسویه‌شده', 'balance-badge report-balance-settled'));
   }
 }
 
@@ -724,23 +727,30 @@ function deposited(transfer) {
   return transfer.receipts.reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
 }
 
-function reportTransfer(transfer, details) {
+function reportTransferLink(transfer, details) {
   const link = node('a', undefined, 'daily-transfer');
   link.href = '/?transfer=' + transfer.id;
   link.append(transferMessage(transfer));
   if (details) link.append(details);
-  return transferItem(link, transfer);
+  return link;
+}
+
+function reportTransfer(transfer, details) {
+  return transferItem(reportTransferLink(transfer, details), transfer);
 }
 
 function reportTransferWithReceipts(transfer) {
   const result = node('article', undefined, 'report-transfer');
-  result.append(reportTransfer(transfer));
+  result.dataset.balanceTransfer = transfer.id;
+  const transferLink = reportTransferLink(transfer);
+  transferLink.classList.add('report-transfer-link');
+  result.append(transferLink);
+  const balance = node('span', undefined, 'report-balance');
   if (transfer.receipts.length) {
     const receipts = node('details', undefined, 'report-receipts');
-    const summary = node('summary', undefined, 'report-receipt-count');
-    const label = node('bdi', number.format(transfer.receipts.length) + ' فیش');
-    label.dir = 'rtl';
-    summary.append(label);
+    const summary = node('summary', undefined, 'report-card-footer');
+    const label = node('span', number.format(transfer.receipts.length) + ' فیش', 'report-receipt-count');
+    summary.append(balance, label);
     const list = node('div', undefined, 'report-receipt-list');
     list.append(datedEntries(transfer.receipts, receipt => {
       const entry = node('div', undefined, 'receipt');
@@ -749,7 +759,12 @@ function reportTransferWithReceipts(transfer) {
     }, dayKey.format(new Date(transfer.created))));
     receipts.append(summary, list);
     result.append(receipts);
+  } else {
+    const footer = node('div', undefined, 'report-card-footer');
+    footer.append(balance, node('span', 'بدون فیش', 'report-receipt-count'));
+    result.append(footer);
   }
+  renderTransferBalance(result, transfer);
   return result;
 }
 
@@ -869,7 +884,7 @@ async function loadReports(signal) {
     count.dir = 'rtl';
     count.append(node('bdi', number.format(dayTransfers.length)), ' حواله');
     header.append(dateLabel, count);
-    const list = node('div', undefined, 'daily-results report-day-results');
+    const list = node('div', undefined, 'report-day-results');
     section.append(header, list);
     section.addEventListener('toggle', () => {
       if (section.open && !list.children.length) list.append(datedEntries(dayTransfers, reportTransferWithReceipts, key));

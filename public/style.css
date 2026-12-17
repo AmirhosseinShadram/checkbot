@@ -734,6 +734,7 @@ dialog h2 { font-size: 1rem; }
 .backup-receipts { display: grid; gap: 6px; margin-top: 9px; }
 .backup-receipt-match { border-color: var(--excess-line); background: var(--excess-bg); }
 .report-filter button { align-self: center; }
+.report-filter > button:disabled { display: none; }
 .calendar-month {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, .75fr) auto;
@@ -780,23 +781,39 @@ dialog h2 { font-size: 1rem; }
 .report-day > summary::-webkit-details-marker { display: none; }
 .report-day > summary::after { content: "⌄"; color: var(--accent); line-height: 1; font-size: 1.1875rem; }
 .report-day > summary:hover, .report-day[open] > summary { background: var(--highlight); }
+.report-day[open] > summary { border-radius: 11px 11px 0 0; }
 .report-day[open] > summary::after { transform: rotate(180deg); }
-.report-day-label { display: flex; flex: 1 1 150px; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; overflow-wrap: anywhere; }
+.report-day-label { display: grid; flex: 1 1 120px; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
 .paired-dates { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 7px; }
 .report-day-label time { color: var(--muted); font-size: 0.75rem; }
 .paired-dates .report-solar-date { color: var(--accent); }
 .report-count { margin-inline-start: auto; padding: 2px 8px; border-radius: 999px; background: var(--inset); color: var(--accent); font-size: 0.75rem; white-space: nowrap; }
-.report-day-results { padding: 9px 10px; }
-.report-day-results .daily-transfer { min-width: min(215px, 100%); }
-.report-transfer { min-width: 0; padding-block: 3px 8px; }
-.report-transfer + .report-transfer { border-top: 1px solid var(--line); padding-block-start: 10px; }
-.report-receipts {
-  margin: 7px 0 2px 10px;
-  padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--line);
+.report-day-results { display: grid; gap: 8px; padding: 8px; }
+.report-transfer { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.report-transfer:focus-within { border-color: var(--highlight-line); }
+.report-transfer .report-transfer-link { display: block; min-width: 0; border: 0; border-radius: 12px 12px 0 0; }
+.report-transfer-link .transfer-message { gap: 5px 10px; text-align: start; }
+.report-transfer-link .transfer-message small { text-align: end; }
+.report-transfer-link:hover { background: var(--highlight); }
+.report-card-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
 }
-.report-receipt-count { cursor: pointer; width: fit-content; color: var(--accent); font-size: .8125rem; }
-.report-receipt-list { display: grid; justify-items: start; gap: 5px; margin-block-start: 5px; }
+.report-balance { display: flex; min-width: 0; }
+.report-balance-settled { color: var(--excess-text); background: var(--excess-bg); border-color: var(--excess-line); }
+.report-receipt-count { color: var(--muted); font-size: .8125rem; white-space: nowrap; }
+.report-receipts > summary { cursor: pointer; list-style: none; }
+.report-day > summary, .report-receipts > summary, .report-transfer-link { -webkit-tap-highlight-color: transparent; }
+.report-receipts > summary::-webkit-details-marker { display: none; }
+.report-receipts .report-receipt-count { display: flex; align-items: center; gap: 6px; color: var(--accent); }
+.report-receipts .report-receipt-count::after { content: "⌄"; font-size: 1rem; line-height: 1; }
+.report-receipts[open] .report-receipt-count::after { transform: rotate(180deg); }
+.report-receipt-list { display: grid; justify-items: start; gap: 5px; padding: 6px 12px 10px; direction: ltr; }
 .report-receipts .receipt-message { flex-wrap: wrap; gap: 4px 14px; }
 .appearance {
   display: grid;
@@ -1209,6 +1226,7 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .daily-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #daily-difference { grid-column: 1 / -1; }
   .report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reports-page { padding-inline: 12px; }
   .report-filter button { grid-column: 1 / -1; justify-self: start; }
   .chat-launch { width: auto; bottom: calc(var(--bottom-nav) + 18px); }
   #workspace.has-chat-launch:has(#detail:not([hidden])) { --chat-space: 0px; }
