@@ -1104,17 +1104,33 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 }
 .form-error { color: var(--danger-text); }
 
-@media (max-width: 680px) {
-  :root { --nav-width: 0px; --bottom-nav: calc(65px + env(safe-area-inset-bottom, 0px)); --page-gutter: 12px; }
+@media (max-width: 680px), (max-width: 1000px) and (pointer: coarse) {
+  :root {
+    --nav-width: 0px;
+    --mobile-nav-height: 62px;
+    --mobile-nav-gap: 10px;
+    --bottom-nav: calc(var(--mobile-nav-height) + var(--mobile-nav-gap) + env(safe-area-inset-bottom, 0px));
+    --page-gutter: 12px;
+  }
   #workspace { padding-bottom: var(--bottom-nav); }
   #workspace.has-chat-launch { --chat-space: 58px; padding-bottom: calc(var(--bottom-nav) + var(--chat-space)); }
   .workspace-nav {
-    inset: auto 0 0;
+    z-index: 2;
+    inset: auto max(10px, env(safe-area-inset-right, 0px))
+      calc(var(--mobile-nav-gap) + env(safe-area-inset-bottom, 0px))
+      max(10px, env(safe-area-inset-left, 0px));
     width: auto;
-    min-height: var(--bottom-nav);
-    padding: 5px max(5px, env(safe-area-inset-right, 0px)) calc(5px + env(safe-area-inset-bottom, 0px)) max(5px, env(safe-area-inset-left, 0px));
-    border: 0;
-    border-top: 1px solid var(--line);
+    max-width: 480px;
+    height: var(--mobile-nav-height);
+    margin-inline: auto;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    background: var(--navigation);
+    background: color-mix(in srgb, var(--navigation) 89%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 8px 26px var(--shadow);
   }
   .workspace-nav .nav-brand { display: none; }
   .nav-links { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
@@ -1122,10 +1138,18 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    min-height: 53px;
+    min-height: calc(var(--mobile-nav-height) - 10px);
     padding: 3px 1px;
+    border-radius: 19px;
     font-size: 0.75rem;
     white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .nav-links a:active { background: var(--highlight); }
+  .nav-links a[aria-current="page"] {
+    color: var(--amount);
+    background: color-mix(in srgb, var(--gold) 13%, var(--navigation));
+    border-color: color-mix(in srgb, var(--gold) 23%, var(--line));
   }
   #transfers { padding-top: 13px; }
   .row { min-width: min(265px, 100%); }

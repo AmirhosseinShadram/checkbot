@@ -1017,7 +1017,7 @@ function createReceiptForm(transferId) {
 
 const receiptDetail = $('#detail');
 const receiptViewport = window.visualViewport;
-const mobileReceiptView = window.matchMedia('(max-width: 680px)');
+const mobileReceiptView = window.matchMedia('(max-width: 680px), (max-width: 1000px) and (pointer: coarse)');
 let receiptViewportFrame;
 
 function revealLatestReceipt() {
