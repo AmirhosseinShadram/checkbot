@@ -54,6 +54,7 @@ const routes = new Map([
   ['/settings/app-order', 'app-order'],
 ]);
 const resultBackLabels = new Map([
+  ['/', 'بازگشت به حواله‌ها'],
   ['/reports', 'بازگشت به جمع روز'],
   ['/backup', 'بازگشت به نتایج بک‌آپ'],
   ['/section-5', 'بازگشت به گزارش'],
@@ -61,6 +62,11 @@ const resultBackLabels = new Map([
 
 function resultBackPath() {
   return history.state?.resultPath ?? (history.state?.fromBackup ? '/backup' : null);
+}
+
+function pushWorkspaceEntry(url, resultPosition = null) {
+  history.replaceState({ ...history.state, scrollY: window.scrollY, resultPosition }, '');
+  history.pushState(resultPosition ? { resultPath: workspacePath } : null, '', url);
 }
 
 function money(value, grouped = true) {
@@ -344,22 +350,25 @@ function showWorkspacePage(url, mode) {
   }
 
   const visible = selected === null ? screen : $('#detail');
+  const savedScroll = mode === 'pop' ? history.state?.scrollY : undefined;
   if (mode !== 'initial') visible.classList.add('screen-enter');
   if (selected !== null) {
     const back = $('#back-to-ledger');
     const backLabel = resultBackLabels.get(resultBackPath()) ?? 'بازگشت به حواله‌ها';
     back.setAttribute('aria-label', backLabel);
     back.title = backLabel;
-    window.scrollTo(0, 0);
+    window.scrollTo(0, savedScroll ?? 0);
     back.focus({ preventScroll: true });
   } else {
-    const position = resultBackLabels.has(path) && mode === 'pop' ? history.state?.resultPosition : null;
-    const result = position && screen.querySelector(`[data-result-transfer="${position.transferId}"]`);
-    if (path === '/') scrollToLatestTransfer();
-    else if (position) {
+    const position = mode === 'pop' ? history.state?.resultPosition : null;
+    const result = position && screen.querySelector(path === '/'
+      ? `[data-transfer="${position.transferId}"] .thread-link`
+      : `[data-result-transfer="${position.transferId}"]`);
+    if (position) {
       const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
       window.scrollTo(0, top);
-    }
+    } else if (savedScroll !== undefined) window.scrollTo(0, savedScroll);
+    else if (path === '/') scrollToLatestTransfer();
     else window.scrollTo(0, 0);
     if (mode !== 'initial') {
       visible.tabIndex = -1;
@@ -383,10 +392,7 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
       if (mode === 'push') return;
     }
     if (signal.aborted) return;
-    if (mode === 'push' && url.href !== location.href) {
-      if (resultPosition) history.replaceState({ ...history.state, resultPosition }, '');
-      history.pushState(resultPosition ? { resultPath: workspacePath } : null, '', url);
-    }
+    if (mode === 'push' && url.href !== location.href) pushWorkspaceEntry(url, resultPosition);
     showWorkspacePage(url, mode);
   } finally {
     if (navigation === controller) {
@@ -1506,14 +1512,14 @@ transferList.addEventListener('click', event => {
   const row = event.target.closest('[data-transfer]');
   if (!row) return;
   if (performance.now() < suppressClickUntil) return;
-  selected = Number(row.dataset.transfer);
-  renderDetail();
-  $('#ledger').classList.remove('screen-enter');
-  $('#detail').classList.add('screen-enter');
-  const back = $('#back-to-ledger');
-  back.setAttribute('aria-label', 'بازگشت به حواله‌ها');
-  back.title = 'بازگشت به حواله‌ها';
-  back.focus();
+  const transferId = Number(row.dataset.transfer);
+  const url = new URL(location.href);
+  url.searchParams.set('transfer', transferId);
+  const link = row.querySelector('.thread-link');
+  const resultPosition = { transferId, offset: link.getBoundingClientRect().top, scrollY: window.scrollY };
+  navigation?.abort();
+  pushWorkspaceEntry(url, resultPosition);
+  showWorkspacePage(url, 'push');
 });
 const ledgerFilterMenu = $('#ledger-filter');
 $('.ledger-filter-panel').addEventListener('change', event => {
