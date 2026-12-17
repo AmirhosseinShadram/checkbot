@@ -114,39 +114,44 @@ input::placeholder { color: var(--muted); }
   @keyframes navigation-progress { from { opacity: 0; } to { opacity: 1; } }
 
   :where(button, .nav-links a, a.outline, summary) {
-    transition: scale 145ms cubic-bezier(.2, .75, .3, 1);
+    transition: scale 160ms cubic-bezier(.2, .75, .3, 1);
   }
   :where(button:not(:disabled), .nav-links a, a.outline, summary):active {
-    scale: .96;
-    transition-duration: 70ms;
+    scale: .93;
+    transition-duration: 55ms;
   }
   .nav-links a {
     transition-property: scale, background-color, border-color, color;
   }
 
-  .screen-enter { animation: screen-enter 150ms ease-out; }
+  .screen-enter { animation: screen-enter 240ms ease-out; }
   @keyframes screen-enter { from { opacity: .7; } to { opacity: 1; } }
   .screen-enter:not(#ledger, #detail, #backup) {
     transform-origin: center top;
-    animation: panel-scale-in 170ms cubic-bezier(.2, .75, .3, 1);
+    animation: page-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
   }
   /* Keep vertical scroll restoration and fixed controls in their regular positions. */
   #ledger.screen-enter > #transfers,
   #detail.screen-enter .receipt-thread,
   #backup.screen-enter > :is(header, #backup-results) {
-    animation: screen-scale-in 170ms cubic-bezier(.2, .75, .3, 1);
+    animation: screen-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
   }
   @keyframes screen-scale-in {
-    from { opacity: .78; scale: .985 1; }
+    from { opacity: .72; scale: .94 1; }
+    to { opacity: 1; scale: 1 1; }
+  }
+  @keyframes page-scale-in {
+    from { opacity: .65; scale: .95; }
     to { opacity: 1; scale: 1; }
   }
 
   dialog[open], #transfer-actions:not([hidden]) {
-    animation: panel-scale-in 165ms cubic-bezier(.2, .75, .3, 1);
+    animation: panel-scale-in 290ms cubic-bezier(.2, .75, .3, 1);
   }
   #transfer-actions { transform-origin: top left; }
   @keyframes panel-scale-in {
-    from { opacity: .65; scale: .96; }
+    from { opacity: .5; scale: .88; }
+    70% { opacity: 1; scale: 1.015; }
     to { opacity: 1; scale: 1; }
   }
 }

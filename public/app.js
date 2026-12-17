@@ -40,6 +40,8 @@ let workspacePath = null;
 let navigation = null;
 
 const workspace = $('#workspace');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const tapAnimations = new WeakMap();
 const screens = [...workspace.querySelectorAll(':scope > main')];
 const routes = new Map([
   ['/', 'ledger'],
@@ -367,6 +369,22 @@ async function navigateWorkspace(url, mode, backupPosition = null) {
     }
   }
 }
+
+document.addEventListener('click', event => {
+  if (reducedMotion.matches) return;
+  const control = event.target.closest('button:not(:disabled), .nav-links a, a.outline, summary');
+  if (!control?.animate) return;
+  requestAnimationFrame(() => {
+    if (!control.isConnected) return;
+    tapAnimations.get(control)?.cancel();
+    const feedback = control.animate([
+      { transform: 'scale(.90)', easing: 'cubic-bezier(.15, .75, .3, 1)' },
+      { transform: 'scale(1.035)', offset: .62 },
+      { transform: 'scale(1)' },
+    ], { duration: 280 });
+    tapAnimations.set(control, feedback);
+  });
+}, { capture: true });
 
 workspace.addEventListener('click', event => {
   const link = event.target.closest('a[href]');
