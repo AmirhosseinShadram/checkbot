@@ -173,11 +173,9 @@
         <a class="outline" href="/contacts">مخاطبین</a>
         <a id="manage-users" class="outline" href="/users" hidden>مدیریت کاربران</a>
         <a id="shop-backup-link" class="outline" href="/settings/system-backup" hidden>بک‌آپ مغازه</a>
-        <button id="backup-import" class="outline" type="button" hidden>وارد کردن فایل HTML قدیمی</button>
         <a class="outline" href="/settings/app-order">سفارش اپ اختصاصی</a>
         <button id="logout" class="outline" type="button">خروج از حساب</button>
       </div>
-      <p id="backup-import-result" class="user-empty" role="status" hidden></p>
       <div id="superadmin-settings-actions" class="settings-actions" hidden>
         <a class="primary" href="/settings/system-backup">بک‌آپ کامل</a>
         <a class="outline" href="/shops">مدیریت مغازه‌ها</a>
@@ -302,16 +300,6 @@
       </div>
     </main>
   </div>
-  <dialog id="backup-import-dialog" aria-labelledby="backup-import-title">
-    <header><h2 id="backup-import-title">وارد کردن بک‌آپ چک‌بات</h2><button class="close" type="button" aria-label="بستن">×</button></header>
-    <form id="backup-import-form">
-      <label>فایل بک‌آپ HTML<input id="backup-import-file" type="file" accept=".html,.htm,text/html" required></label>
-      <p>حواله‌ها و فیش‌های موجود حفظ می‌شوند و موارد جاافتاده یا حذف‌شده از فایل برمی‌گردند.</p>
-      <p id="backup-import-preview" role="status" hidden></p>
-      <p id="backup-import-error" class="form-error" role="alert" hidden></p>
-      <button id="backup-import-submit" class="primary" type="submit" disabled>وارد کردن</button>
-    </form>
-  </dialog>
   <dialog id="report-calendar" aria-labelledby="report-calendar-title">
     <header><h2 id="report-calendar-title">انتخاب تاریخ شمسی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <div class="calendar-month">

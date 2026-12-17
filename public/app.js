@@ -308,7 +308,6 @@ async function showWorkspace(user) {
   shopName.hidden = !user.shop_name;
   $('#manage-users').hidden = !admin;
   $('#shop-backup-link').hidden = !admin;
-  $('#backup-import').hidden = !admin;
   $('#new-user').hidden = !admin;
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
@@ -1645,7 +1644,6 @@ $('#daily-search').addEventListener('input', renderDaily);
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
-  restore: data => api('backup/import', data),
   transferPreview, receiptMessage, datedEntries,
   node, number, dayKey, solarDate, time, weekday,
 });

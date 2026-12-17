@@ -11,85 +11,6 @@ function searchAmount(value) {
 
 const textMatch = (value, term) => contactKey(digits(value || '')).includes(term);
 
-const englishMonths = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' });
-const monthNames = Array.from({ length: 12 }, (_, month) => englishMonths.format(Date.UTC(2026, month, 1)));
-const tehranOffset = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tehran', timeZoneName: 'longOffset' });
-
-function legacyTimestamp(text) {
-  const [, date = '', time = ''] = digits(text).replace(/[\u200e\u200f]/g, '').split(' · ');
-  const [, day, monthName, year] = date.match(/^(\d{1,2}) ([A-Za-z]+) (\d{4})$/) || [];
-  const [, hour, minute] = time.match(/^(\d{1,2}):(\d{2})$/) || [];
-  const month = monthNames.indexOf(monthName);
-  if (!year || hour === undefined || month < 0 || Number(hour) > 23 || Number(minute) > 59) {
-    throw new Error('تاریخ یکی از رکوردهای بک‌آپ خوانده نشد.');
-  }
-  const wall = Date.UTC(Number(year), month, Number(day), Number(hour), Number(minute));
-  if (new Date(wall).getUTCDate() !== Number(day)) throw new Error('تاریخ بک‌آپ نامعتبر است.');
-  let instant = wall;
-  for (let i = 0; i < 2; i++) {
-    const offset = tehranOffset.formatToParts(instant).find(part => part.type === 'timeZoneName').value;
-    const [, sign, hours, minutes] = offset.match(/^GMT([+-])(\d{2}):(\d{2})$/) || [];
-    if (!sign) throw new Error('ساعت بک‌آپ خوانده نشد.');
-    instant = wall - (Number(hours) * 60 + Number(minutes)) * 60000 * (sign === '+' ? 1 : -1);
-  }
-  return new Date(instant).toISOString();
-}
-
-function legacyFields(card) {
-  return Object.fromEntries([...card.querySelectorAll(':scope > .backup-fields > div')].map(field => {
-    const value = field.querySelector('dd')?.textContent.trim();
-    return [field.querySelector('dt')?.textContent, value === '—' ? '' : value];
-  }));
-}
-
-function legacyRecord(title, amountText, createdText, author) {
-  const id = Number(digits(title).match(/\d+/)?.[0]);
-  const amount = searchAmount(amountText || '');
-  if (!Number.isSafeInteger(id) || !id || amount === null || amount <= 0n) throw new Error('شناسه یا مبلغ بک‌آپ نامعتبر است.');
-  return { id, amount: String(amount), created: legacyTimestamp(createdText), author: author || '' };
-}
-
-function readBackup(html) {
-  const documentFragment = document.createElement('template');
-  documentFragment.innerHTML = html;
-  const embedded = documentFragment.content.querySelector('script[type="application/json"]#checkbot-backup-data');
-  if (embedded) {
-    const data = JSON.parse(embedded.textContent);
-    if (data.version !== 1 || !Array.isArray(data.transfers) || !data.transfers.length
-        || data.transfers.some(transfer => !Array.isArray(transfer?.receipts))) {
-      throw new Error('قالب یا نسخهٔ بک‌آپ پشتیبانی نمی‌شود.');
-    }
-    return data;
-  }
-  const main = documentFragment.content.querySelector('main.backup-results');
-  const cards = main?.querySelectorAll(':scope > .backup-entry');
-  if (main?.querySelector(':scope > h1')?.textContent !== 'بک‌آپ حواله و فیش چک‌بات' || !cards?.length) {
-    throw new Error('این فایل، بک‌آپ HTML چک‌بات نیست.');
-  }
-  const transfers = [...cards].map(card => {
-    const values = legacyFields(card);
-    return {
-      ...legacyRecord(card.querySelector('header strong')?.textContent || '', values['مبلغ حواله'],
-        card.querySelector('header span')?.textContent || '', values['ثبت‌کنندهٔ حواله']),
-      sender: values['طرف اول'],
-      recipient: values['طرف دوم'],
-      description: values['شرح حواله'] || '',
-      baabroo: 0,
-      heartClosed: 0,
-      receipts: [...card.querySelectorAll('.backup-receipt')].map(receipt => {
-        const entry = legacyFields(receipt);
-        return {
-          ...legacyRecord(receipt.querySelector('strong')?.textContent || '', entry['مبلغ فیش'],
-            entry['زمان ثبت فیش'] || '', entry['ثبت‌کنندهٔ فیش']),
-          note: entry['توضیح فیش'] || '',
-          trackingCode: entry['کد پیگیری'] || '',
-        };
-      }),
-    };
-  });
-  return { version: 0, transfers };
-}
-
 const telegramVersion = new URLSearchParams(location.hash.slice(1)).get('tgWebAppVersion');
 
 export function telegramDownloadBridge() {
@@ -127,7 +48,7 @@ export function telegramDownloadBridge() {
 }
 
 export function createBackup({
-  readTransfers, contactNameByCode, restore, transferPreview, receiptMessage, datedEntries,
+  readTransfers, contactNameByCode, transferPreview, receiptMessage, datedEntries,
   node, number, dayKey, solarDate, time, weekday,
 }) {
   const page = document.querySelector('#backup');
@@ -137,16 +58,8 @@ export function createBackup({
   const list = page.querySelector('#backup-results');
   const status = page.querySelector('#backup-status');
   const clearButton = page.querySelector('#backup-clear');
-  const importDialog = document.querySelector('#backup-import-dialog');
-  const importForm = document.querySelector('#backup-import-form');
-  const importFile = document.querySelector('#backup-import-file');
-  const importPreview = document.querySelector('#backup-import-preview');
-  const importError = document.querySelector('#backup-import-error');
-  const importSubmit = document.querySelector('#backup-import-submit');
-  const importResult = document.querySelector('#backup-import-result');
   let transfers = [];
   let loaded = false;
-  let pendingImport = null;
   let renderedQuery;
 
   function resultDate(created) {
@@ -277,68 +190,6 @@ export function createBackup({
     status.textContent = matches.length ? `${number.format(matches.length)} حواله` : 'حواله‌ای مطابق فیلترها پیدا نشد.';
   }
 
-  document.querySelector('#backup-import').addEventListener('click', () => {
-    importForm.reset();
-    pendingImport = null;
-    importPreview.hidden = true;
-    importError.hidden = true;
-    importSubmit.disabled = true;
-    importDialog.showModal();
-  });
-  importFile.addEventListener('change', async () => {
-    const [file] = importFile.files;
-    pendingImport = null;
-    importSubmit.disabled = true;
-    importPreview.hidden = true;
-    importError.hidden = true;
-    if (!file) return;
-    try {
-      if (file.size > 30 * 1024 * 1024) throw new Error('فایل بک‌آپ از ۳۰ مگابایت بزرگ‌تر است.');
-      const source = await file.text();
-      if (!importDialog.open || importFile.files[0] !== file) return;
-      const data = readBackup(source);
-      if (new Blob([JSON.stringify(data)]).size > 12 * 1024 * 1024) {
-        throw new Error('حجم داده‌های بک‌آپ بیش از حد است. از خروجی‌های کوچک‌تر استفاده کنید.');
-      }
-      pendingImport = data;
-      const receipts = data.transfers.reduce((count, transfer) => count + transfer.receipts.length, 0);
-      importPreview.textContent = `${number.format(data.transfers.length)} حواله و ${number.format(receipts)} فیش آمادهٔ ورود است.`;
-      importPreview.hidden = false;
-      importSubmit.disabled = false;
-    } catch (issue) {
-      importError.textContent = issue instanceof SyntaxError ? 'داده‌های فایل بک‌آپ خوانده نشد.' : issue.message;
-      importError.hidden = false;
-    }
-  });
-  importForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (!pendingImport || importSubmit.disabled) return;
-    importSubmit.disabled = true;
-    importFile.disabled = true;
-    importError.hidden = true;
-    try {
-      const result = await restore(pendingImport);
-      const describe = (label, count) => `${label} · ${number.format(count.added)} اضافه شد، ${number.format(count.restored)} برگشت، ${number.format(count.existing)} از قبل موجود بود.`;
-      importResult.textContent = describe('حواله', result.transfers) + ' ' + describe('فیش', result.receipts);
-      importResult.hidden = false;
-      pendingImport = null;
-      importDialog.close();
-      try {
-        transfers = await readTransfers();
-        loaded = true;
-        render();
-      } catch {
-        importResult.textContent += ' برای دیدن نتایج تازه، صفحه را بازخوانی کنید.';
-      }
-    } catch (issue) {
-      importError.textContent = issue.message;
-      importError.hidden = false;
-    } finally {
-      importFile.disabled = false;
-      importSubmit.disabled = !pendingImport;
-    }
-  });
-
   for (const input of inputs) input.addEventListener('input', render);
   function clear() {
     for (const input of inputs) {
@@ -358,9 +209,6 @@ export function createBackup({
     reset() {
       transfers = [];
       loaded = false;
-      pendingImport = null;
-      importForm.reset();
-      importResult.hidden = true;
       clear();
     },
   };

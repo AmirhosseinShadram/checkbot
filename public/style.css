@@ -682,7 +682,6 @@ dialog h2 { font-size: 1rem; }
   .backup-page { padding-inline: 12px; }
   .backup-filter-fields { column-gap: 8px; }
 }
-#backup-import-file { width: 100%; }
 .backup-filters [aria-invalid="true"] { border-color: var(--danger-text); }
 .backup-results-heading {
   display: flex;

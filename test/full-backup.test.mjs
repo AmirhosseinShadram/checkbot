@@ -91,6 +91,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.deepEqual(shopSnapshot.transfers.map(row => row.id), [transfer.id]);
     await restore(shopFile, { cookie: clerk, status: 403, scope: 'shop' });
     await restore(shopFile, { cookie: secondAdmin, status: 400, scope: 'shop' });
+    await restore(Buffer.from('<html>backup</html>'), { cookie: admin, status: 400, scope: 'shop' });
     await restore(shopFile, { cookie: root, status: 400 });
 
     const { path, filename } = await (await request('/api/system-backup/export', {
