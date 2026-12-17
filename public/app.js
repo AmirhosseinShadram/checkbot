@@ -53,6 +53,15 @@ const routes = new Map([
   ['/contacts', 'contacts'],
   ['/settings/app-order', 'app-order'],
 ]);
+const resultBackLabels = new Map([
+  ['/reports', 'بازگشت به جمع روز'],
+  ['/backup', 'بازگشت به نتایج بک‌آپ'],
+  ['/section-5', 'بازگشت به گزارش'],
+]);
+
+function resultBackPath() {
+  return history.state?.resultPath ?? (history.state?.fromBackup ? '/backup' : null);
+}
 
 function money(value, grouped = true) {
   const amount = BigInt(value);
@@ -338,14 +347,14 @@ function showWorkspacePage(url, mode) {
   if (mode !== 'initial') visible.classList.add('screen-enter');
   if (selected !== null) {
     const back = $('#back-to-ledger');
-    const backLabel = history.state?.fromBackup ? 'بازگشت به نتایج بک‌آپ' : 'بازگشت به حواله‌ها';
+    const backLabel = resultBackLabels.get(resultBackPath()) ?? 'بازگشت به حواله‌ها';
     back.setAttribute('aria-label', backLabel);
     back.title = backLabel;
     window.scrollTo(0, 0);
     back.focus({ preventScroll: true });
   } else {
-    const position = path === '/backup' && mode === 'pop' ? history.state?.backupPosition : null;
-    const result = position && document.getElementById(position.resultId);
+    const position = resultBackLabels.has(path) && mode === 'pop' ? history.state?.resultPosition : null;
+    const result = position && screen.querySelector(`[data-result-transfer="${position.transferId}"]`);
     if (path === '/') scrollToLatestTransfer();
     else if (position) {
       const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
@@ -359,7 +368,7 @@ function showWorkspacePage(url, mode) {
   }
 }
 
-async function navigateWorkspace(url, mode, backupPosition = null) {
+async function navigateWorkspace(url, mode, resultPosition = null) {
   navigation?.abort();
   const controller = new AbortController();
   navigation = controller;
@@ -375,8 +384,8 @@ async function navigateWorkspace(url, mode, backupPosition = null) {
     }
     if (signal.aborted) return;
     if (mode === 'push' && url.href !== location.href) {
-      if (backupPosition) history.replaceState({ ...history.state, backupPosition }, '');
-      history.pushState(backupPosition ? { fromBackup: true } : null, '', url);
+      if (resultPosition) history.replaceState({ ...history.state, resultPosition }, '');
+      history.pushState(resultPosition ? { resultPath: workspacePath } : null, '', url);
     }
     showWorkspacePage(url, mode);
   } finally {
@@ -412,10 +421,11 @@ workspace.addEventListener('click', event => {
   if (url.origin !== location.origin || url.hash || !routes.has(url.pathname)) return;
   event.preventDefault();
   if (url.href === location.href && workspacePath === url.pathname && selected === null && !navigation) return;
-  const backupPosition = workspacePath === '/backup' && link.classList.contains('backup-open-transfer')
-    ? { resultId: link.id, offset: link.getBoundingClientRect().top, scrollY: window.scrollY }
+  const transferId = Number(link.dataset.resultTransfer);
+  const resultPosition = resultBackLabels.has(workspacePath) && Number.isSafeInteger(transferId) && transferId > 0
+    ? { transferId, offset: link.getBoundingClientRect().top, scrollY: window.scrollY }
     : null;
-  navigateWorkspace(url, 'push', backupPosition);
+  navigateWorkspace(url, 'push', resultPosition);
 });
 window.addEventListener('popstate', () => {
   const url = new URL(location.href);
@@ -730,6 +740,7 @@ function deposited(transfer) {
 function reportTransferLink(transfer, details) {
   const link = node('a', undefined, 'daily-transfer');
   link.href = '/?transfer=' + transfer.id;
+  link.dataset.resultTransfer = transfer.id;
   link.append(transferMessage(transfer));
   if (details) link.append(details);
   return link;
@@ -739,7 +750,7 @@ function reportTransfer(transfer, details) {
   return transferItem(reportTransferLink(transfer, details), transfer);
 }
 
-function reportTransferWithReceipts(transfer) {
+function reportTransferWithReceipts(transfer, receiptsOpen) {
   const result = node('article', undefined, 'report-transfer');
   result.dataset.balanceTransfer = transfer.id;
   const transferLink = reportTransferLink(transfer);
@@ -748,6 +759,8 @@ function reportTransferWithReceipts(transfer) {
   const balance = node('span', undefined, 'report-balance');
   if (transfer.receipts.length) {
     const receipts = node('details', undefined, 'report-receipts');
+    receipts.dataset.transferId = transfer.id;
+    receipts.open = receiptsOpen;
     const summary = node('summary', undefined, 'report-card-footer');
     const label = node('span', number.format(transfer.receipts.length) + ' فیش', 'report-receipt-count');
     summary.append(balance, label);
@@ -866,6 +879,8 @@ async function loadDaily(signal) {
 async function loadReports(signal) {
   const entries = await getPageData('transfers', signal);
   const report = $('#report-days');
+  const openDays = new Set([...report.querySelectorAll('.report-day[open]')].map(day => day.dataset.day));
+  const openReceipts = new Set([...report.querySelectorAll('.report-receipts[open]')].map(group => group.dataset.transferId));
   const days = new Map();
   for (const entry of entries) {
     const key = dayKey.format(new Date(entry.created));
@@ -886,9 +901,14 @@ async function loadReports(signal) {
     header.append(dateLabel, count);
     const list = node('div', undefined, 'report-day-results');
     section.append(header, list);
-    section.addEventListener('toggle', () => {
-      if (section.open && !list.children.length) list.append(datedEntries(dayTransfers, reportTransferWithReceipts, key));
-    });
+    const populate = () => {
+      if (!section.open || list.children.length) return;
+      list.append(datedEntries(dayTransfers,
+        transfer => reportTransferWithReceipts(transfer, openReceipts.has(String(transfer.id))), key));
+    };
+    section.open = openDays.has(key);
+    populate();
+    section.addEventListener('toggle', populate);
     return section;
   }));
   filterReportDays();
@@ -1520,7 +1540,7 @@ ledgerFilterMenu.addEventListener('keydown', event => {
   ledgerFilterMenu.querySelector('summary').focus();
 });
 $('#back-to-ledger').addEventListener('click', () => {
-  if (history.state?.fromBackup) {
+  if (resultBackLabels.has(resultBackPath())) {
     history.back();
     return;
   }
@@ -1678,7 +1698,7 @@ bindForm($('#delete-form'), async () => {
   await api(action.resource + '/' + action.item.id, {}, 'DELETE');
   return action;
 }, async action => {
-  if (action.resource === 'transfers' && selected === action.item.id && history.state?.fromBackup) {
+  if (action.resource === 'transfers' && selected === action.item.id && resultBackLabels.has(resultBackPath())) {
     history.back();
     return;
   }

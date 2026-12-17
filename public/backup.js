@@ -246,6 +246,7 @@ export function createBackup({
   let pendingImport = null;
   let embeddedFonts;
   let downloadTask;
+  let renderedQuery;
 
   function field(label, value, highlighted) {
     const row = node('div');
@@ -289,7 +290,7 @@ export function createBackup({
     });
   }
 
-  function resultCard({ transfer, matchedReceipts }, highlighted) {
+  function resultCard({ transfer, matchedReceipts }, highlighted, priorReceiptState) {
     const section = node('article', undefined, 'backup-entry backup-screen-entry');
     const date = node('time');
     date.dateTime = transfer.created;
@@ -300,12 +301,14 @@ export function createBackup({
     preview.classList.add('backup-transfer-preview');
     const open = node('a', 'باز کردن حواله', 'outline backup-open-transfer');
     open.id = 'backup-transfer-' + transfer.id;
+    open.dataset.resultTransfer = transfer.id;
     open.href = '/?transfer=' + transfer.id;
     section.append(preview, open);
 
     if (transfer.receipts.length) {
       const details = node('details', undefined, 'backup-result-receipts');
-      details.open = Boolean(matchedReceipts?.size);
+      details.dataset.transferId = transfer.id;
+      details.open = priorReceiptState.get(String(transfer.id)) ?? Boolean(matchedReceipts?.size);
       const summary = node('summary', number.format(transfer.receipts.length) + ' فیش');
       if (matchedReceipts?.size) {
         summary.append(node('span', number.format(matchedReceipts.size) + ' فیش منطبق', 'backup-match-label'));
@@ -350,6 +353,11 @@ export function createBackup({
     page.querySelector('[name="transferAmount"]').setAttribute('aria-invalid', String(invalidTransfer));
     page.querySelector('[name="receiptAmount"]').setAttribute('aria-invalid', String(invalidReceipt));
     clearButton.disabled = !(start || end || Object.values(filters).some(Boolean));
+    const query = JSON.stringify([start, end, filters]);
+    const priorReceiptState = new Map(query === renderedQuery
+      ? [...list.querySelectorAll('.backup-result-receipts')].map(details => [details.dataset.transferId, details.open])
+      : []);
+    renderedQuery = query;
     matches = [];
     list.replaceChildren();
     exportButton.disabled = true;
@@ -386,7 +394,7 @@ export function createBackup({
       transferAmount: transferAmount !== undefined,
       receiptAmount: receiptAmount !== undefined,
     };
-    for (const match of matches) fragment.append(resultCard(match, highlighted));
+    for (const match of matches) fragment.append(resultCard(match, highlighted, priorReceiptState));
     list.append(fragment);
     exportButton.disabled = Boolean(downloadTask) || matches.length === 0;
     status.textContent = matches.length ? `${number.format(matches.length)} حواله` : 'حواله‌ای مطابق فیلترها پیدا نشد.';

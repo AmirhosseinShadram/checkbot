@@ -126,14 +126,16 @@ input::placeholder { color: var(--muted); }
 
   .screen-enter { animation: screen-enter 240ms ease-out; }
   @keyframes screen-enter { from { opacity: .7; } to { opacity: 1; } }
-  .screen-enter:not(#ledger, #detail, #backup) {
+  .screen-enter:not(#ledger, #detail, #backup, #daily, #reports) {
     transform-origin: center top;
     animation: page-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
   }
   /* Keep vertical scroll restoration and fixed controls in their regular positions. */
   #ledger.screen-enter > #transfers,
   #detail.screen-enter .receipt-thread,
-  #backup.screen-enter > :is(header, #backup-results) {
+  #backup.screen-enter > :is(header, #backup-results),
+  #daily.screen-enter > :is(header, #daily-results),
+  #reports.screen-enter > :is(header, #report-days) {
     animation: screen-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
   }
   @keyframes screen-scale-in {
