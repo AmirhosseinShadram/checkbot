@@ -29,12 +29,12 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     ]);
     assert.ok(port);
     const base = 'http://127.0.0.1:' + port;
-    async function request(path, { cookie, data, status = 200 } = {}) {
+    async function request(path, { cookie, data, status = 200, method = data === undefined ? 'GET' : 'POST' } = {}) {
       const headers = {};
       if (cookie) headers.Cookie = cookie;
       if (data !== undefined && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
       const response = await fetch(base + path, {
-        method: data === undefined ? 'GET' : 'POST',
+        method,
         headers, body: data instanceof FormData ? data : JSON.stringify(data),
       });
       assert.equal(response.status, status);
@@ -44,12 +44,12 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
       const response = await request('/api/login', { data: { username, password } });
       return response.headers.get('set-cookie').split(';')[0];
     }
-    async function restore(file, { cookie, password = filePassword, confirm = 'yes', status = 200 }) {
+    async function restore(file, { cookie, password = filePassword, confirm = 'yes', status = 200, scope = 'system' }) {
       const upload = new FormData();
       upload.set('backup', new Blob([file]), 'backup.checkbot');
       upload.set('password', password);
       upload.set('confirm', confirm);
-      return request('/api/system-backup/restore', { cookie, data: upload, status });
+      return request(`/api/${scope}-backup/restore`, { cookie, data: upload, status });
     }
 
     const root = await login('superadmin', superPassword);
@@ -67,6 +67,31 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/chat/messages', {
       cookie: admin, data: { clientId: '00000000-0000-4000-8000-000000000001', message: 'پیام اصلی' }, status: 201,
     });
+    await request('/api/users', {
+      cookie: admin, data: { name: 'حسابدار نمونه', username: 'clerk', password: adminPassword }, status: 201,
+    });
+    const clerk = await login('clerk', adminPassword);
+    await request('/api/shop-backup/export', { cookie: clerk, data: downloadRequest, status: 403 });
+    await request('/api/shops', {
+      cookie: root, data: { shopName: 'مغازه دوم', name: 'مدیر دوم', username: 'second-admin', password: adminPassword },
+      status: 201,
+    });
+    const secondAdmin = await login('second-admin', adminPassword);
+    await request('/api/transfers', {
+      cookie: secondAdmin, data: { amount: '90', sender: 'حواله خصوصی', recipient: 'رضا', description: 'مغازه دوم' },
+      status: 201,
+    });
+    const { path: shopPath, filename: shopFilename } = await (await request('/api/shop-backup/export', {
+      cookie: admin, data: downloadRequest, status: 201,
+    })).json();
+    assert.match(shopFilename, /^checkbot-shop-.+\.checkbot$/);
+    const shopFile = Buffer.from(await (await request(shopPath)).arrayBuffer());
+    const shopSnapshot = await decodeFullBackup(shopFile, filePassword);
+    assert.equal(shopSnapshot.tables, undefined);
+    assert.deepEqual(shopSnapshot.transfers.map(row => row.id), [transfer.id]);
+    await restore(shopFile, { cookie: clerk, status: 403, scope: 'shop' });
+    await restore(shopFile, { cookie: secondAdmin, status: 400, scope: 'shop' });
+    await restore(shopFile, { cookie: root, status: 400 });
 
     const { path, filename } = await (await request('/api/system-backup/export', {
       cookie: root, data: downloadRequest, status: 201,
@@ -80,6 +105,18 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
+
+    await restore(file, { cookie: admin, status: 400, scope: 'shop' });
+    await request('/api/transfers/' + transfer.id, { cookie: admin, method: 'DELETE', data: {} });
+    const later = await (await request('/api/transfers', {
+      cookie: admin, data: { amount: '80', sender: 'ثبت جدید', recipient: 'رضا' }, status: 201,
+    })).json();
+    const shopResult = await (await restore(shopFile, { cookie: admin, scope: 'shop', confirm: 'no' })).json();
+    assert.equal(shopResult.transfers.restored, 1);
+    const shopTransfers = await (await request('/api/transfers', { cookie: admin })).json();
+    assert.deepEqual(shopTransfers.map(row => row.id), [later.id, transfer.id]);
+    assert.equal(shopTransfers[1].receipts[0].tracking_code, '00042');
+    assert.equal((await (await request('/api/transfers', { cookie: secondAdmin })).json()).length, 1);
 
     await request('/api/contacts', { cookie: admin, data: { name: 'مخاطب تازه' }, status: 201 });
     await restore(file, { cookie: admin, status: 403 });

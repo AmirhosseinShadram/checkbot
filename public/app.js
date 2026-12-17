@@ -59,7 +59,8 @@ const superadminPages = new Set(['/shops', '/settings', '/settings/system-backup
 
 function canOpenWorkspacePage(path) {
   if (workspaceUser?.role === 'superadmin') return superadminPages.has(path);
-  return routes.has(path) && path !== '/shops' && path !== '/settings/system-backup';
+  if (path === '/settings/system-backup') return workspaceUser?.role === 'admin';
+  return routes.has(path) && path !== '/shops';
 }
 const resultBackLabels = new Map([
   ['/', 'بازگشت به حواله‌ها'],
@@ -306,6 +307,8 @@ async function showWorkspace(user) {
   shopName.textContent = user.shop_name || '';
   shopName.hidden = !user.shop_name;
   $('#manage-users').hidden = !admin;
+  $('#shop-backup-link').hidden = !admin;
+  $('#backup-import').hidden = !admin;
   $('#new-user').hidden = !admin;
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
@@ -335,12 +338,26 @@ function showWorkspacePage(url, mode) {
   closeTransferActions();
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-  const settingsPage = ['/users', '/contacts', '/settings/app-order'].includes(path);
+  const settingsPage = ['/users', '/contacts', '/settings/app-order', '/settings/system-backup'].includes(path);
   for (const link of workspace.querySelectorAll('.nav-links a')) {
     if (link.pathname === (settingsPage ? '/settings' : path)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   const screen = document.getElementById(routes.get(path));
+  if (path === '/settings/system-backup') {
+    const full = workspaceUser.role === 'superadmin';
+    $('#system-backup-title').textContent = full ? 'بک‌آپ کامل' : 'بک‌آپ مغازه';
+    $('#system-backup-description').textContent = full
+      ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها و پیام‌ها در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.'
+      : 'حواله‌ها و فیش‌های این مغازه در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند.';
+    $('#shop-restore-description').hidden = full;
+    $('#system-backup-confirm-label').hidden = !full;
+    $('#system-backup-confirm-label input').required = full;
+    const restoreButton = $('#system-backup-restore-submit');
+    restoreButton.textContent = full ? 'بازیابی کامل' : 'وارد کردن فایل پشتیبان';
+    restoreButton.classList.toggle('danger', full);
+    restoreButton.classList.toggle('primary', !full);
+  }
   for (const main of screens) {
     main.hidden = main !== screen;
     main.classList.remove('screen-enter');
@@ -1630,7 +1647,7 @@ const backup = createBackup({
   contactNameByCode: value => contactByCode(value)?.name,
   restore: data => api('backup/import', data),
   transferPreview, receiptMessage, datedEntries,
-  node, money, number, dayKey, solarDate, time, weekday,
+  node, number, dayKey, solarDate, time, weekday,
 });
 const reportCalendar = setupSolarCalendar({
   todayKey: () => dayKey.format(new Date()),
@@ -1680,9 +1697,10 @@ async function logout() {
 $('#logout').addEventListener('click', logout);
 $('#shop-logout').addEventListener('click', logout);
 const fullBackupLink = $('#system-backup-download-link');
+const backupEndpoint = action => (workspaceUser.role === 'superadmin' ? 'system-backup/' : 'shop-backup/') + action;
 bindForm($('#system-backup-export-form'), data => {
   $('#system-backup-download').hidden = true;
-  return api('system-backup/export', data);
+  return api(backupEndpoint('export'), data);
 }, ({ path, filename }) => {
   fullBackupLink.href = path;
   fullBackupLink.download = filename;
@@ -1701,7 +1719,15 @@ fullBackupLink.addEventListener('click', event => {
   telegram.open(fullBackupLink.href);
 });
 const fullRestoreForm = $('#system-backup-restore-form');
-bindForm(fullRestoreForm, () => api('system-backup/restore', new FormData(fullRestoreForm)), () => {
+bindForm(fullRestoreForm, () => api(backupEndpoint('restore'), new FormData(fullRestoreForm)), result => {
+  if (workspaceUser.role === 'admin') {
+    const transfers = result.transfers.added + result.transfers.restored;
+    const receipts = result.receipts.added + result.receipts.restored;
+    notify(transfers || receipts
+      ? `${number.format(transfers)} حواله و ${number.format(receipts)} فیش به دفتر اضافه یا بازیابی شدند.`
+      : 'همهٔ حواله‌ها و فیش‌های این فایل از قبل در دفتر وجود دارند.');
+    return;
+  }
   history.replaceState(null, '', '/shops');
   showLogin();
   notify('بازیابی کامل شد. با حساب مدیر کلِ موجود در فایل وارد شوید.');

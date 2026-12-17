@@ -545,25 +545,45 @@ function requireSession(token) {
   return user;
 }
 
-function requireFullBackupAccess(session) {
-  if (requireSession(session).role !== 'superadmin') {
-    fail(403, 'پشتیبان‌گیری کامل فقط در دسترس مدیر کل است.');
+function requireBackupAccess(session, full) {
+  const user = requireSession(session);
+  if (user.role !== (full ? 'superadmin' : 'admin')) {
+    fail(403, full ? 'پشتیبان‌گیری کامل فقط در دسترس مدیر کل است.' : 'پشتیبان‌گیری مغازه فقط در دسترس ادمین همان مغازه است.');
   }
+  return user;
 }
 
-async function handleFullBackup(request, response, session, restoring) {
-  requireFullBackupAccess(session);
+function shopBackupSnapshot(user) {
+  const rows = transferRows(user);
+  if (!rows.length) fail(400, 'هنوز حواله‌ای برای بک‌آپ این مغازه ثبت نشده است.');
+  const record = row => ({ id: row.id, key: row.backup_key, amount: row.amount, created: row.created, author: row.author });
+  return {
+    version: 1,
+    scope: 'shop-ledger',
+    shopId: user.shop_id,
+    transfers: rows.map(transfer => ({
+      ...record(transfer), sender: transfer.sender, recipient: transfer.recipient,
+      description: transfer.description, baabroo: transfer.baabroo, heartClosed: transfer.heart_closed,
+      receipts: transfer.receipts.map(receipt => ({
+        ...record(receipt), note: receipt.note, trackingCode: receipt.tracking_code,
+      })),
+    })),
+  };
+}
+
+async function handleBackupFile(request, response, session, { full, restoring }) {
+  requireBackupAccess(session, full);
   if (fullBackupBusy) fail(409, 'یک عملیات پشتیبان‌گیری در حال انجام است. دوباره تلاش کنید.');
   fullBackupBusy = true;
   try {
     if (!restoring) {
       const { password: secret } = await body(request);
       password(secret);
-      requireFullBackupAccess(session);
-      const snapshot = transaction(() => readFullBackup(db));
+      const user = requireBackupAccess(session, full);
+      const snapshot = transaction(() => full ? readFullBackup(db) : shopBackupSnapshot(user));
       const file = await encodeFullBackup(snapshot, secret);
-      requireFullBackupAccess(session);
-      const filename = 'checkbot-full-' + now().slice(0, 19).replaceAll(':', '-') + '.checkbot';
+      requireBackupAccess(session, full);
+      const filename = `checkbot-${full ? 'full' : 'shop'}-${now().slice(0, 19).replaceAll(':', '-')}.checkbot`;
       response.statusCode = 201;
       return { ...storeBackupDownload(file, filename, session), filename };
     }
@@ -574,14 +594,21 @@ async function handleFullBackup(request, response, session, restoring) {
     let upload;
     try { upload = await new Response(bytes, { headers: { 'Content-Type': type } }).formData(); }
     catch { fail(400, 'فایل پشتیبان خوانده نشد.'); }
-    if (upload.get('confirm') !== 'yes') fail(400, 'جایگزینی اطلاعات فعلی را تأیید کنید.');
+    if (full && upload.get('confirm') !== 'yes') fail(400, 'جایگزینی اطلاعات فعلی را تأیید کنید.');
     const file = upload.get('backup');
     const secret = password(upload.get('password'));
     if (!(file instanceof File) || !file.size) fail(400, 'فایل پشتیبان را انتخاب کنید.');
     if (file.size > fullBackupFileLimit) fail(413, 'حجم فایل پشتیبان از ۳۰ مگابایت بیشتر است.');
-    requireFullBackupAccess(session);
+    requireBackupAccess(session, full);
     const snapshot = await decodeFullBackup(Buffer.from(await file.arrayBuffer()), secret);
-    requireFullBackupAccess(session);
+    const user = requireBackupAccess(session, full);
+    if (!full) {
+      if (snapshot?.scope !== 'shop-ledger' || snapshot.shopId !== user.shop_id) {
+        fail(400, 'این فایل، بک‌آپ حواله‌های همین مغازه نیست.');
+      }
+      const records = validateBackup(snapshot);
+      return transaction(() => restoreBackup(db, records, user));
+    }
     transaction(() => replaceWithFullBackup(db, snapshot));
     temporaryBackups.clear();
     backupStorageUsed = 0;
@@ -615,8 +642,12 @@ async function route(request, response, path) {
     response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
     return {};
   }
-  if (method === 'POST' && ['/api/system-backup/export', '/api/system-backup/restore'].includes(path)) {
-    return handleFullBackup(request, response, session, path.endsWith('/restore'));
+  const backupFileAction = path.match(/^\/api\/(system|shop)-backup\/(export|restore)$/);
+  if (method === 'POST' && backupFileAction) {
+    return handleBackupFile(request, response, session, {
+      full: backupFileAction[1] === 'system',
+      restoring: backupFileAction[2] === 'restore',
+    });
   }
   if (path === '/api/shops') {
     if (user.role !== 'superadmin') fail(403, 'مدیریت مغازه‌ها فقط در دسترس سوپرادمین است.');

@@ -172,9 +172,12 @@
       <div id="shop-settings-actions" class="settings-actions">
         <a class="outline" href="/contacts">مخاطبین</a>
         <a id="manage-users" class="outline" href="/users" hidden>مدیریت کاربران</a>
+        <a id="shop-backup-link" class="outline" href="/settings/system-backup" hidden>بک‌آپ مغازه</a>
+        <button id="backup-import" class="outline" type="button" hidden>وارد کردن فایل HTML قدیمی</button>
         <a class="outline" href="/settings/app-order">سفارش اپ اختصاصی</a>
         <button id="logout" class="outline" type="button">خروج از حساب</button>
       </div>
+      <p id="backup-import-result" class="user-empty" role="status" hidden></p>
       <div id="superadmin-settings-actions" class="settings-actions" hidden>
         <a class="primary" href="/settings/system-backup">بک‌آپ کامل</a>
         <a class="outline" href="/shops">مدیریت مغازه‌ها</a>
@@ -182,11 +185,11 @@
     </main>
     <main id="system-backup" class="settings" hidden>
       <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
-      <header><h1>بک‌آپ کامل</h1></header>
+      <header><h1 id="system-backup-title">بک‌آپ کامل</h1></header>
       <div class="system-backup-actions">
         <form id="system-backup-export-form">
           <h2>ذخیرهٔ فایل پشتیبان</h2>
-          <p>اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها و پیام‌ها در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.</p>
+          <p id="system-backup-description">اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها و پیام‌ها در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.</p>
           <label>رمز فایل پشتیبان<input name="password" type="password" dir="ltr" minlength="12" maxlength="128" autocomplete="new-password" required></label>
           <small>برای باز کردن فایل، همین رمز لازم است. حداقل ۱۲ نویسه وارد کنید.</small>
           <button type="submit" class="primary">ساخت فایل پشتیبان</button>
@@ -198,22 +201,17 @@
           <h2>بازیابی از فایل پشتیبان</h2>
           <label>فایل پشتیبان<input name="backup" type="file" accept=".checkbot,application/octet-stream" required></label>
           <label>رمز فایل پشتیبان<input name="password" type="password" dir="ltr" minlength="12" maxlength="128" autocomplete="off" required></label>
-          <label class="system-backup-confirm">
+          <p id="shop-restore-description" hidden>حواله‌ها و فیش‌های موجود حفظ می‌شوند و موارد جاافتاده یا حذف‌شده از فایل برمی‌گردند.</p>
+          <label id="system-backup-confirm-label" class="system-backup-confirm">
             <input name="confirm" type="checkbox" value="yes" required>
             <span>اطلاعات فعلی همهٔ مغازه‌ها با محتوای فایل جایگزین می‌شود. بعد از بازیابی باید دوباره وارد حساب شوم.</span>
           </label>
-          <button type="submit" class="danger">بازیابی کامل</button>
+          <button id="system-backup-restore-submit" type="submit" class="danger">بازیابی کامل</button>
         </form>
       </div>
     </main>
     <main id="backup" class="settings backup-page" hidden>
-      <header><h1>جست‌وجوی حواله و فیش</h1><div class="settings-actions" role="group" aria-label="ابزارهای بک‌آپ">
-        <button id="backup-import" class="outline" type="button">وارد کردن بک‌آپ</button>
-        <button id="backup-export" class="outline" type="button" disabled>بک‌آپ نتایج</button>
-        <button id="backup-export-today" class="primary" type="button">بک‌آپ امروز</button>
-      </div></header>
-      <p id="backup-today-status" class="user-empty" role="status" hidden></p>
-      <p id="backup-import-result" class="user-empty" role="status" hidden></p>
+      <header><h1>جست‌وجوی حواله و فیش</h1></header>
       <div id="backup-filters" class="backup-filters" role="group" aria-label="فیلترهای جست‌وجو">
         <fieldset class="backup-filter-group backup-date-group">
           <legend>تاریخ ثبت حواله</legend>
