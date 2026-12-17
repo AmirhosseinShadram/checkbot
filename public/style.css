@@ -593,6 +593,13 @@ dialog h2 { font-size: 1rem; }
 .settings h1 { font-size: 1.375rem; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-actions .outline { text-decoration: none; }
+.system-backup-actions { display: grid; gap: 12px; }
+.system-backup-actions form { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bubble); }
+.system-backup-actions h2 { font-size: 1rem; }
+.system-backup-actions p { color: var(--muted); }
+.system-backup-actions .outline { display: inline-flex; min-height: 44px; align-items: center; text-decoration: none; }
+.system-backup-confirm { display: flex; align-items: flex-start; }
+.system-backup-confirm input { min-height: 0; margin-top: 5px; accent-color: var(--accent); }
 .daily-date {
   padding: 3px 10px;
   border: 1px solid var(--line);

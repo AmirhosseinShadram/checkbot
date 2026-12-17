@@ -190,7 +190,7 @@ function readBackup(html) {
 
 const telegramVersion = new URLSearchParams(location.hash.slice(1)).get('tgWebAppVersion');
 
-function telegramDownloadBridge() {
+export function telegramDownloadBridge() {
   const webApp = window.Telegram?.WebApp;
   if (webApp?.initData && typeof webApp.openLink === 'function') {
     return {
@@ -198,7 +198,9 @@ function telegramDownloadBridge() {
       download: (url, filename) => {
         if (typeof webApp.downloadFile === 'function' && webApp.isVersionAtLeast('8.0')) {
           webApp.downloadFile({ url, file_name: filename });
+          return true;
         }
+        return false;
       },
     };
   }
@@ -215,7 +217,9 @@ function telegramDownloadBridge() {
     download: (url, filename) => {
       if (!telegramVersion || Number.parseInt(telegramVersion, 10) >= 8) {
         post('web_app_request_file_download', { url, file_name: filename });
+        return true;
       }
+      return false;
     },
   };
 }

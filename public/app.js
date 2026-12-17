@@ -1,7 +1,7 @@
 import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
-import { createBackup } from './backup.js';
+import { createBackup, telegramDownloadBridge } from './backup.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -45,14 +45,22 @@ const tapAnimations = new WeakMap();
 const screens = [...workspace.querySelectorAll(':scope > main')];
 const routes = new Map([
   ['/', 'ledger'],
+  ['/shops', 'shops'],
   ['/reports', 'daily'],
   ['/backup', 'backup'],
   ['/section-5', 'reports'],
   ['/settings', 'settings'],
+  ['/settings/system-backup', 'system-backup'],
   ['/users', 'users'],
   ['/contacts', 'contacts'],
   ['/settings/app-order', 'app-order'],
 ]);
+const superadminPages = new Set(['/shops', '/settings', '/settings/system-backup']);
+
+function canOpenWorkspacePage(path) {
+  if (workspaceUser?.role === 'superadmin') return superadminPages.has(path);
+  return routes.has(path) && path !== '/shops' && path !== '/settings/system-backup';
+}
 const resultBackLabels = new Map([
   ['/', 'بازگشت به حواله‌ها'],
   ['/reports', 'بازگشت به جمع روز'],
@@ -87,9 +95,9 @@ function notify(message) {
 
 async function api(path, data, method = 'POST', signal) {
   const generation = sessionGeneration;
-  const options = data === undefined ? {} : {
-    method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-  };
+  const options = data === undefined ? {} : data instanceof FormData
+    ? { method, body: data }
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
   const response = await fetch('/api/' + path, { ...options, signal });
   const result = await response.json();
   signal?.throwIfAborted();
@@ -265,6 +273,9 @@ function showLogin() {
   $('#report-days').replaceChildren();
   $('#daily-search').value = '';
   $('#daily-summary').hidden = true;
+  $('#system-backup-export-form').reset();
+  $('#system-backup-restore-form').reset();
+  $('#system-backup-download').hidden = true;
   $('#conversation').replaceChildren();
   $('#user-list').replaceChildren();
   $('#shop-list').replaceChildren();
@@ -282,18 +293,15 @@ async function showWorkspace(user) {
   const superadmin = user.role === 'superadmin';
   workspace.classList.toggle('superadmin-workspace', superadmin);
   $('.workspace-nav').hidden = superadmin;
+  $('#shop-settings-actions').hidden = superadmin;
+  $('#superadmin-settings-actions').hidden = !superadmin;
   $('#login').hidden = true;
   if (superadmin) {
-    if (location.pathname !== '/shops') history.replaceState(null, '', '/shops');
     chat.stop();
     workspace.classList.remove('has-chat-launch');
-    for (const screen of screens) screen.hidden = screen.id !== 'shops';
-    workspace.hidden = false;
-    await loadShops().catch(error => notify(error.message));
-    return;
   }
   const openChat = location.pathname === '/chat';
-  if (!routes.has(location.pathname)) history.replaceState(null, '', '/');
+  if (!canOpenWorkspacePage(location.pathname)) history.replaceState(null, '', superadmin ? '/shops' : '/');
   const shopName = $('#settings-shop-name');
   shopName.textContent = user.shop_name || '';
   shopName.hidden = !user.shop_name;
@@ -302,12 +310,13 @@ async function showWorkspace(user) {
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
   await navigateWorkspace(new URL(location.href), 'initial');
-  if (openChat && workspaceUser === user) chat.open();
+  if (!superadmin && openChat && workspaceUser === user) chat.open();
 }
 
 function loadWorkspacePage(path, signal) {
   switch (path) {
     case '/': return loadTransfers(signal);
+    case '/shops': return loadShops(signal);
     case '/users': return workspaceUser.role === 'admin' && loadUsers(signal);
     case '/contacts': return loadContacts(signal);
     case '/backup':
@@ -336,7 +345,7 @@ function showWorkspacePage(url, mode) {
     main.hidden = main !== screen;
     main.classList.remove('screen-enter');
   }
-  if (!previous) chat.start(workspaceUser);
+  if (!previous && workspaceUser.role !== 'superadmin') chat.start(workspaceUser);
   workspace.hidden = false;
   if (path === '/') {
     const id = Number(url.searchParams.get('transfer'));
@@ -419,7 +428,7 @@ workspace.addEventListener('click', event => {
       || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
       || link.target || link.hasAttribute('download')) return;
   const url = new URL(link.href);
-  if (url.origin !== location.origin || url.hash || !routes.has(url.pathname)) return;
+  if (url.origin !== location.origin || url.hash || !canOpenWorkspacePage(url.pathname)) return;
   event.preventDefault();
   if (url.href === location.href && workspacePath === url.pathname && selected === null && !navigation) return;
   const transferId = Number(link.dataset.resultTransfer);
@@ -430,13 +439,19 @@ workspace.addEventListener('click', event => {
 });
 window.addEventListener('popstate', () => {
   const url = new URL(location.href);
-  if (workspacePath && routes.has(url.pathname)) navigateWorkspace(url, 'pop');
+  if (!workspacePath) return;
+  if (canOpenWorkspacePage(url.pathname)) navigateWorkspace(url, 'pop');
+  else if (routes.has(url.pathname)) {
+    const home = new URL(workspaceUser.role === 'superadmin' ? '/shops' : '/', location.origin);
+    history.replaceState(null, '', home);
+    navigateWorkspace(home, 'pop');
+  }
 });
 
 let managedMember;
 
-async function loadShops() {
-  const shops = await api('shops');
+async function loadShops(signal) {
+  const shops = await getPageData('shops', signal);
   $('#shops-empty').hidden = shops.length > 0;
   $('#shop-list').replaceChildren(...shops.map(shop => {
     const row = node('li', undefined, 'person');
@@ -1664,6 +1679,33 @@ async function logout() {
 }
 $('#logout').addEventListener('click', logout);
 $('#shop-logout').addEventListener('click', logout);
+const fullBackupLink = $('#system-backup-download-link');
+bindForm($('#system-backup-export-form'), data => {
+  $('#system-backup-download').hidden = true;
+  return api('system-backup/export', data);
+}, ({ path, filename }) => {
+  fullBackupLink.href = path;
+  fullBackupLink.download = filename;
+  $('#system-backup-download').hidden = false;
+  fullBackupLink.focus();
+});
+fullBackupLink.addEventListener('click', event => {
+  const telegram = telegramDownloadBridge();
+  if (!telegram) return;
+  event.preventDefault();
+  try {
+    if (telegram.download(fullBackupLink.href, fullBackupLink.download)) return;
+  } catch {
+    // Older Telegram clients can open the download URL in the browser.
+  }
+  telegram.open(fullBackupLink.href);
+});
+const fullRestoreForm = $('#system-backup-restore-form');
+bindForm(fullRestoreForm, () => api('system-backup/restore', new FormData(fullRestoreForm)), () => {
+  history.replaceState(null, '', '/shops');
+  showLogin();
+  notify('بازیابی کامل شد. با حساب مدیر کلِ موجود در فایل وارد شوید.');
+});
 $('#new-shop').addEventListener('click', () => {
   $('#shop-form').reset();
   $('#shop-dialog').showModal();

@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contactKey, normalizeDigits } from './public/contact-name.js';
 import { configureBackup, restoreBackup, validateBackup } from './backup-store.mjs';
+import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
 import { migrateShops } from './shop-schema.mjs';
 
 const database = process.env.CHECKBOT_DB || 'data/checkbot.sqlite';
@@ -110,7 +111,7 @@ const lifetime = 8 * 60 * 60;
 const secure = process.env.CHECKBOT_SECURE_COOKIE === '1' ? '; Secure' : '';
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
@@ -269,6 +270,7 @@ const backupStorageLimit = 64 * 1024 * 1024;
 const backupLinkLifetime = 2 * 60 * 1000;
 let backupStorageUsed = 0;
 let backupUploads = 0;
+let fullBackupBusy = false;
 
 function discardExpiredBackups(now = Date.now()) {
   for (const [token, backup] of temporaryBackups) {
@@ -278,6 +280,18 @@ function discardExpiredBackups(now = Date.now()) {
   }
 }
 setInterval(discardExpiredBackups, backupLinkLifetime).unref();
+
+function storeBackupDownload(file, filename, session) {
+  const now = Date.now();
+  discardExpiredBackups(now);
+  if (temporaryBackups.size >= 128 || backupStorageUsed + file.length > backupStorageLimit) {
+    fail(503, 'چند بک‌آپ در حال آماده‌شدن است. دوباره تلاش کنید.');
+  }
+  const token = randomBytes(24).toString('hex');
+  temporaryBackups.set(token, { file, filename, session, expires: now + backupLinkLifetime });
+  backupStorageUsed += file.length;
+  return { path: '/downloads/backup/' + token };
+}
 
 async function prepareBackupDownload(request, session) {
   const filename = request.headers['x-backup-filename'];
@@ -294,15 +308,7 @@ async function prepareBackupDownload(request, session) {
     const file = await readBody(request, backupFileLimit);
     requireSession(session);
     if (!file.length) fail(400, 'فایل بک‌آپ خالی است.');
-    const now = Date.now();
-    discardExpiredBackups(now);
-    if (temporaryBackups.size >= 128 || backupStorageUsed + file.length > backupStorageLimit) {
-      fail(503, 'چند بک‌آپ در حال آماده‌شدن است. دوباره تلاش کنید.');
-    }
-    const token = randomBytes(24).toString('hex');
-    temporaryBackups.set(token, { file, filename, session, expires: now + backupLinkLifetime });
-    backupStorageUsed += file.length;
-    return { path: '/downloads/backup/' + token };
+    return storeBackupDownload(file, filename, session);
   } finally {
     backupUploads--;
   }
@@ -539,6 +545,54 @@ function requireSession(token) {
   return user;
 }
 
+function requireFullBackupAccess(session) {
+  if (requireSession(session).role !== 'superadmin') {
+    fail(403, 'پشتیبان‌گیری کامل فقط در دسترس مدیر کل است.');
+  }
+}
+
+async function handleFullBackup(request, response, session, restoring) {
+  requireFullBackupAccess(session);
+  if (fullBackupBusy) fail(409, 'یک عملیات پشتیبان‌گیری در حال انجام است. دوباره تلاش کنید.');
+  fullBackupBusy = true;
+  try {
+    if (!restoring) {
+      const { password: secret } = await body(request);
+      password(secret);
+      requireFullBackupAccess(session);
+      const snapshot = transaction(() => readFullBackup(db));
+      const file = await encodeFullBackup(snapshot, secret);
+      requireFullBackupAccess(session);
+      const filename = 'checkbot-full-' + now().slice(0, 19).replaceAll(':', '-') + '.checkbot';
+      response.statusCode = 201;
+      return { ...storeBackupDownload(file, filename, session), filename };
+    }
+
+    const type = request.headers['content-type'];
+    if (!type?.startsWith('multipart/form-data;')) fail(415, 'فایل پشتیبان را از فرم بازیابی انتخاب کنید.');
+    const bytes = await readBody(request, fullBackupFileLimit + 65536);
+    let upload;
+    try { upload = await new Response(bytes, { headers: { 'Content-Type': type } }).formData(); }
+    catch { fail(400, 'فایل پشتیبان خوانده نشد.'); }
+    if (upload.get('confirm') !== 'yes') fail(400, 'جایگزینی اطلاعات فعلی را تأیید کنید.');
+    const file = upload.get('backup');
+    const secret = password(upload.get('password'));
+    if (!(file instanceof File) || !file.size) fail(400, 'فایل پشتیبان را انتخاب کنید.');
+    if (file.size > fullBackupFileLimit) fail(413, 'حجم فایل پشتیبان از ۳۰ مگابایت بیشتر است.');
+    requireFullBackupAccess(session);
+    const snapshot = await decodeFullBackup(Buffer.from(await file.arrayBuffer()), secret);
+    requireFullBackupAccess(session);
+    transaction(() => replaceWithFullBackup(db, snapshot));
+    temporaryBackups.clear();
+    backupStorageUsed = 0;
+    loginAttempts.clear();
+    response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    return {};
+  } finally {
+    fullBackupBusy = false;
+  }
+}
+
 async function route(request, response, path) {
   const method = request.method;
   if (method === 'POST' && path === '/api/login') return login(await body(request), request.socket.remoteAddress, response);
@@ -560,6 +614,9 @@ async function route(request, response, path) {
     run('DELETE FROM sessions WHERE token = ?', session);
     response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
     return {};
+  }
+  if (method === 'POST' && ['/api/system-backup/export', '/api/system-backup/restore'].includes(path)) {
+    return handleFullBackup(request, response, session, path.endsWith('/restore'));
   }
   if (path === '/api/shops') {
     if (user.role !== 'superadmin') fail(403, 'مدیریت مغازه‌ها فقط در دسترس سوپرادمین است.');
