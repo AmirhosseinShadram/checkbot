@@ -221,7 +221,8 @@ function telegramDownloadBridge() {
 }
 
 export function createBackup({
-  readTransfers, contactNameByCode, restore, transferPreview, node, money, number, dayKey, solarDate, time, weekday,
+  readTransfers, contactNameByCode, restore, transferPreview, receiptMessage, datedEntries,
+  node, money, number, dayKey, solarDate, time, weekday,
 }) {
   const page = document.querySelector('#backup');
   const inputs = [...page.querySelectorAll('#backup-filters input')];
@@ -248,20 +249,6 @@ export function createBackup({
   let downloadTask;
   let renderedQuery;
 
-  function field(label, value, highlighted) {
-    const row = node('div');
-    const content = node('dd');
-    content.append(highlighted ? node('mark', value, 'transfer-search-match') : value || '—');
-    row.append(node('dt', label), content);
-    return row;
-  }
-
-  function fields(...items) {
-    const list = node('dl', undefined, 'backup-fields');
-    list.append(...items.map(item => field(...item)));
-    return list;
-  }
-
   function resultDate(created) {
     const date = new Date(created);
     return weekday.format(date) + ' ' + solarDate.format(date);
@@ -272,22 +259,16 @@ export function createBackup({
   }
 
   function receiptCards(transfer, matchedReceipts, highlighted) {
-    return transfer.receipts.map(receipt => {
-      const entry = node('article', undefined, 'backup-receipt');
-      entry.append(node('strong', 'فیش ' + number.format(receipt.id)));
+    return datedEntries(transfer.receipts, receipt => {
+      const entry = node('div', undefined, 'receipt');
       const matched = matchedReceipts?.has(receipt.id);
-      if (matched) {
-        entry.classList.add('backup-receipt-match');
-        entry.append(node('span', 'منطبق با جست‌وجو', 'backup-match-label'));
-      }
-      entry.append(fields(
-        ['مبلغ فیش', money(receipt.amount), matched && highlighted.receiptAmount],
-        ['کد پیگیری', receipt.tracking_code, matched && highlighted.tracking],
-        ['ثبت‌کنندهٔ فیش', receipt.author], ['زمان ثبت فیش', formatResultDate(receipt.created)],
-        ...(receipt.note ? [['توضیح فیش', receipt.note]] : []),
-      ));
+      if (matched) entry.classList.add('backup-receipt-match');
+      entry.append(receiptMessage(receipt, {
+        highlightAmount: matched && highlighted.receiptAmount,
+        highlightTracking: matched && highlighted.tracking,
+      }));
       return entry;
-    });
+    }, dayKey.format(new Date(transfer.created)));
   }
 
   function resultCard({ transfer, matchedReceipts }, highlighted, priorReceiptState) {
@@ -299,26 +280,28 @@ export function createBackup({
       ' · ', time.format(new Date(transfer.created)));
     const preview = transferPreview(transfer, { highlighted, timestamp: date, interactive: false });
     preview.classList.add('backup-transfer-preview');
-    const open = node('a', 'باز کردن حواله', 'outline backup-open-transfer');
+    const open = node('a', undefined, 'backup-transfer-link');
     open.id = 'backup-transfer-' + transfer.id;
     open.dataset.resultTransfer = transfer.id;
     open.href = '/?transfer=' + transfer.id;
-    section.append(preview, open);
+    open.append(preview);
+    section.append(open);
 
     if (transfer.receipts.length) {
-      const details = node('details', undefined, 'backup-result-receipts');
+      const details = node('details', undefined, 'report-receipts backup-result-receipts');
       details.dataset.transferId = transfer.id;
       details.open = priorReceiptState.get(String(transfer.id)) ?? Boolean(matchedReceipts?.size);
-      const summary = node('summary', number.format(transfer.receipts.length) + ' فیش');
+      const summary = node('summary', undefined, 'report-card-footer');
       if (matchedReceipts?.size) {
         summary.append(node('span', number.format(matchedReceipts.size) + ' فیش منطبق', 'backup-match-label'));
       }
-      const receipts = node('div', undefined, 'backup-receipts');
-      receipts.append(...receiptCards(transfer, matchedReceipts, highlighted));
+      summary.append(node('span', number.format(transfer.receipts.length) + ' فیش', 'report-receipt-count'));
+      const receipts = node('div', undefined, 'report-receipt-list');
+      receipts.append(receiptCards(transfer, matchedReceipts, highlighted));
       details.append(summary, receipts);
       section.append(details);
     } else {
-      section.append(node('p', 'فیشی ثبت نشده است.', 'backup-muted backup-no-receipts'));
+      section.append(node('p', 'بدون فیش', 'report-card-footer backup-no-receipts'));
     }
     return section;
   }
@@ -408,6 +391,12 @@ export function createBackup({
     metadata.append(stamp);
     if (record.author) metadata.append(' · ', node('bdi', record.author));
     return metadata;
+  }
+
+  function field(label, value) {
+    const row = node('div');
+    row.append(node('dt', label), node('dd', value || '—'));
+    return row;
   }
 
   function exportCard({ transfer, matchedReceipts }) {

@@ -672,7 +672,6 @@ function transferMessage(transfer, { showProgress = false, highlighted = {}, tim
 
 function transferPreview(transfer, { highlighted, timestamp, interactive = true } = {}) {
   const intro = node('div', undefined, 'original-message');
-  if (interactive) intro.classList.add('receipt-transfer');
   intro.append(transferMessage(transfer, { showProgress: true, highlighted, timestamp }), reactionBar(transfer, interactive));
   return transferItem(intro, transfer);
 }
@@ -718,7 +717,7 @@ function transferItem(card, transfer) {
 
 function renderTransferBalance(item, transfer) {
   const reportBalance = item.querySelector('.report-balance');
-  const container = reportBalance ?? item.querySelector(':scope > :is(.row, .receipt-transfer) > .reactions') ?? item;
+  const container = reportBalance ?? item.querySelector(':scope > :is(.row, .original-message) > .reactions') ?? item;
   container.querySelector(':scope > .balance-badge')?.remove();
   const difference = deposited(transfer) - BigInt(transfer.amount);
   if (difference !== 0n) {
@@ -990,13 +989,18 @@ function matchesLedgerFilter(transfer) {
     || (ledgerFilters.has('excess') && difference > 0n);
 }
 
-function receiptMessage(receipt) {
+function receiptMessage(receipt, { highlightAmount, highlightTracking } = {}) {
   const info = node('div');
-  info.append(node('span', receipt.author, 'message-label'), node('strong', money(receipt.amount)));
+  const amount = node('strong');
+  const value = money(receipt.amount);
+  amount.append(highlightAmount ? node('mark', value, 'transfer-search-match') : value);
+  info.append(node('span', receipt.author, 'message-label'), amount);
   if (receipt.note) info.append(node('p', receipt.note));
   if (receipt.tracking_code) {
     const code = node('p', 'کد پیگیری ', 'receipt-code');
-    code.append(node('bdi', receipt.tracking_code));
+    const tracking = node('bdi');
+    tracking.append(highlightTracking ? node('mark', receipt.tracking_code, 'transfer-search-match') : receipt.tracking_code);
+    code.append(tracking);
     info.append(code);
   }
   const message = node('div', undefined, 'receipt-message');
@@ -1610,7 +1614,7 @@ const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
   restore: data => api('backup/import', data),
-  transferPreview,
+  transferPreview, receiptMessage, datedEntries,
   node, money, number, dayKey, solarDate, time, weekday,
 });
 const reportCalendar = setupSolarCalendar({
