@@ -626,6 +626,7 @@ function transferMessage(transfer, { showProgress = false, highlighted = {}, tim
 
 function transferPreview(transfer, { highlighted, timestamp, interactive = true } = {}) {
   const intro = node('div', undefined, 'original-message');
+  if (interactive) intro.classList.add('receipt-transfer');
   intro.append(transferMessage(transfer, { showProgress: true, highlighted, timestamp }), reactionBar(transfer, interactive));
   return transferItem(intro, transfer);
 }
@@ -670,7 +671,7 @@ function transferItem(card, transfer) {
 }
 
 function renderTransferBalance(item, transfer) {
-  const container = item.querySelector(':scope > .row > .reactions') ?? item;
+  const container = item.querySelector(':scope > :is(.row, .receipt-transfer) > .reactions') ?? item;
   container.querySelector(':scope > .balance-badge')?.remove();
   const difference = deposited(transfer) - BigInt(transfer.amount);
   if (difference !== 0n) {
