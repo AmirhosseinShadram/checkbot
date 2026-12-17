@@ -100,20 +100,55 @@ input::placeholder { color: var(--muted); }
   margin-inline-end: var(--nav-width);
   background: radial-gradient(ellipse at 0% 0%, var(--glow) 0%, var(--canvas) 54%) fixed;
 }
-#workspace.navigating::after {
-  content: '';
-  position: fixed;
-  z-index: 3;
-  inset: 0 0 auto;
-  height: 2px;
-  pointer-events: none;
-  background: var(--highlight-text);
-  animation: navigation-progress 180ms ease-out 120ms both;
-}
-@keyframes navigation-progress { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {
+  #workspace.navigating::after {
+    content: '';
+    position: fixed;
+    z-index: 3;
+    inset: 0 0 auto;
+    height: 2px;
+    pointer-events: none;
+    background: var(--highlight-text);
+    animation: navigation-progress 180ms ease-out 120ms both;
+  }
+  @keyframes navigation-progress { from { opacity: 0; } to { opacity: 1; } }
+
+  :where(button, .nav-links a, a.outline, summary) {
+    transition: scale 145ms cubic-bezier(.2, .75, .3, 1);
+  }
+  :where(button:not(:disabled), .nav-links a, a.outline, summary):active {
+    scale: .96;
+    transition-duration: 70ms;
+  }
+  .nav-links a {
+    transition-property: scale, background-color, border-color, color;
+  }
+
   .screen-enter { animation: screen-enter 150ms ease-out; }
   @keyframes screen-enter { from { opacity: .7; } to { opacity: 1; } }
+  .screen-enter:not(#ledger, #detail, #backup) {
+    transform-origin: center top;
+    animation: panel-scale-in 170ms cubic-bezier(.2, .75, .3, 1);
+  }
+  /* Keep vertical scroll restoration and fixed controls in their regular positions. */
+  #ledger.screen-enter > #transfers,
+  #detail.screen-enter .receipt-thread,
+  #backup.screen-enter > :is(header, #backup-results) {
+    animation: screen-scale-in 170ms cubic-bezier(.2, .75, .3, 1);
+  }
+  @keyframes screen-scale-in {
+    from { opacity: .78; scale: .985 1; }
+    to { opacity: 1; scale: 1; }
+  }
+
+  dialog[open], #transfer-actions:not([hidden]) {
+    animation: panel-scale-in 165ms cubic-bezier(.2, .75, .3, 1);
+  }
+  #transfer-actions { transform-origin: top left; }
+  @keyframes panel-scale-in {
+    from { opacity: .65; scale: .96; }
+    to { opacity: 1; scale: 1; }
+  }
 }
 #workspace.superadmin-workspace { margin-inline-end: 0; }
 .shop-admin { margin-top: 3px; color: var(--muted); font-size: .8125rem; }
@@ -969,9 +1004,6 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 .chat-dialog[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .chat-dialog[open] { animation: screen-enter 150ms ease-out; }
 }
 .chat-dialog .chat-header { gap: 8px; margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .chat-header h2 { font-size: 1.0625rem; margin-inline-end: auto; }
