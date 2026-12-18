@@ -298,7 +298,7 @@ async function prepareBackupDownload(request, session) {
   if (request.headers['content-type']?.split(';')[0] !== 'text/html') {
     fail(415, 'نوع فایل بک‌آپ پشتیبانی نمی‌شود.');
   }
-  if (!/^checkbot-backup-(?:today-)?\d{4}-\d{2}-\d{2}\.html$/.test(filename)) {
+  if (!/^checkbot-(?:report-|backup-(?:today-)?)\d{4}-\d{2}-\d{2}\.html$/.test(filename)) {
     fail(400, 'نام فایل بک‌آپ نامعتبر است.');
   }
   if (Number(request.headers['content-length']) > backupFileLimit) fail(413, 'حجم فایل بک‌آپ از ۳۰ مگابایت بیشتر است.');

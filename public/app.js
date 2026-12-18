@@ -647,15 +647,15 @@ function reactionBar(message, interactive = true) {
       button.disabled = true;
       try {
         const result = await api('reactions', { target: 'transfer', id: message.id, emoji, active });
+        const current = transfers.find(transfer => transfer.id === message.id);
         if (emoji === 'heart') {
-          const current = transfers.find(transfer => transfer.id === message.id);
           const wasVisible = current && matchesLedgerFilter(current);
           message.heart_closed = result.active;
+          for (const item of document.querySelectorAll(`[data-balance-transfer="${message.id}"]`)) {
+            renderTransferBalance(item, message);
+          }
           if (current) {
             current.heart_closed = result.active;
-            for (const item of document.querySelectorAll(`[data-balance-transfer="${message.id}"]`)) {
-              renderTransferBalance(item, current);
-            }
             if (wasVisible !== matchesLedgerFilter(current)) {
               renderList();
               if (hadFocus && !$('#ledger').hidden) $('#ledger-filter summary').focus();
@@ -663,6 +663,7 @@ function reactionBar(message, interactive = true) {
           }
         } else {
           message.reactions = active ? [...message.reactions, emoji] : message.reactions.filter(item => item !== emoji);
+          if (current) current.reactions = message.reactions;
         }
         for (const control of document.querySelectorAll(`[data-reaction="${button.dataset.reaction}"]`)) {
           showReaction(control);
@@ -786,7 +787,7 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
   result.dataset.balanceTransfer = transfer.id;
   const transferLink = reportTransferLink(transfer);
   transferLink.classList.add('report-transfer-link');
-  result.append(transferLink);
+  result.append(transferLink, reactionBar(transfer));
   const balance = node('span', undefined, 'report-balance');
   if (transfer.receipts.length) {
     const receipts = node('details', undefined, 'report-receipts');
@@ -841,7 +842,11 @@ function renderDaily() {
   $('#daily-date').title = fullDate.format(now);
   const search = contactKey(normalizeDigits($('#daily-search').value));
   const results = $('#daily-results');
-  $('#daily-summary').hidden = false;
+  $('#daily-summary').hidden = !search;
+  if (!search) {
+    results.replaceChildren();
+    return;
+  }
 
   const today = [];
   const otherDays = [];
@@ -852,7 +857,7 @@ function renderDaily() {
   let hasRemaining = false;
   let hasShortage = false;
   for (const transfer of dailyTransfers) {
-    if (search && ![transfer.description, transfer.sender, transfer.recipient]
+    if (![transfer.description, transfer.sender, transfer.recipient]
       .some(value => contactKey(normalizeDigits(value)).includes(search))) continue;
     const createdToday = dayKey.format(new Date(transfer.created)) === shownDay;
     const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === shownDay);
@@ -896,8 +901,7 @@ function renderDaily() {
   if (today.length) groups.push(dailyTransferGroup('حواله‌های ثبت‌شده امروز', today, false));
   if (otherDays.length) groups.push(dailyTransferGroup('دریافت امروز بابت حواله‌های روزهای دیگر', otherDays, true));
   if (!groups.length) {
-    const empty = search ? 'حواله یا فیشی مطابق جست‌وجو برای امروز پیدا نشد.' : 'برای امروز حواله یا فیشی ثبت نشده است.';
-    groups.push(node('p', empty, 'contact-empty'));
+    groups.push(node('p', 'حواله یا فیشی مطابق جست‌وجو برای امروز پیدا نشد.', 'contact-empty'));
   }
   results.replaceChildren(...groups);
 }
@@ -1645,7 +1649,7 @@ const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
   transferPreview, receiptMessage, datedEntries,
-  node, number, dayKey, solarDate, time, weekday,
+  node, money, number, dayKey, solarDate, time, weekday,
 });
 const reportCalendar = setupSolarCalendar({
   todayKey: () => dayKey.format(new Date()),
