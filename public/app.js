@@ -264,6 +264,8 @@ function showLogin() {
   reportCalendar.clear($('#backup'));
   backup.reset();
   for (const suggestions of backupPartySuggestions) suggestions.close();
+  for (const suggestions of dailyPartySuggestions) suggestions.close();
+  for (const input of dailySearchFields) delete input.dataset.selectedContact;
   closeTransferActions();
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   $('#workspace').hidden = true;
@@ -339,7 +341,10 @@ function loadWorkspacePage(url, signal) {
       return Promise.all([backup.load(signal), loadContacts(signal).catch(error => {
         if (!signal.aborted) notify(error.message);
       })]);
-    case '/reports': return loadDaily(signal);
+    case '/reports':
+      return Promise.all([loadDaily(signal), loadContacts(signal).catch(error => {
+        if (!signal.aborted) notify(error.message);
+      })]);
     case '/section-5': return loadReports(signal);
     case '/section-5/day': return loadReportDay(url.searchParams.get('date'), signal);
     case '/follow-ups': return loadFollowups(signal);
@@ -350,6 +355,7 @@ function showWorkspacePage(url, mode) {
   const path = url.pathname;
   const previous = workspacePath;
   workspacePath = path;
+  for (const suggestions of dailyPartySuggestions) suggestions.close();
   closeTransferActions();
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
@@ -955,9 +961,9 @@ function dailyReceiptGroup({ transfer, receipts, subtotal }) {
   return link;
 }
 
-function dailyRole(field, query, term) {
+function dailyRole(field, query, term, exact = false) {
   const labels = dailyFields[field];
-  const { groups, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay);
+  const { groups, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay, { exact });
   const section = node('section', undefined, 'daily-role');
   section.dataset.dailyRole = field;
   const heading = node('h2', labels.title);
@@ -988,10 +994,11 @@ const dailySearchForm = $('#daily-search-form');
 const dailySearchFields = [...dailySearchForm.querySelectorAll('input[type="search"]')];
 
 function renderDailyField(input) {
-  const output = document.getElementById(input.getAttribute('aria-controls'));
+  const output = document.getElementById(input.dataset.dailyResult);
   const term = input.value.trim();
   const query = contactKey(normalizeDigits(term));
-  if (query) output.replaceChildren(dailyRole(input.name, query, term));
+  const exact = Boolean(term && input.dataset.selectedContact === input.value);
+  if (query) output.replaceChildren(dailyRole(input.name, query, term, exact));
   else output.replaceChildren();
 }
 
@@ -1426,13 +1433,14 @@ async function loadContacts(signal) {
   renderContacts();
   for (const suggestions of partySuggestions) suggestions.refresh();
   for (const suggestions of backupPartySuggestions) suggestions.refresh();
+  for (const suggestions of dailyPartySuggestions) suggestions.refresh();
   if (workspacePath === '/backup') backup.render();
 }
 
 const picker = $('#contact-picker');
 const pickerSearch = $('#picker-search');
 const contactForm = $('#contact-form');
-let contactParty;
+let contactPickerInput;
 let editingContact = null;
 let deletingContact = null;
 
@@ -1442,19 +1450,25 @@ function renderContactPicker() {
     option.type = 'button';
     option.dir = 'auto';
     option.addEventListener('click', () => {
-      const input = transferForm.elements[contactParty];
+      const input = contactPickerInput;
+      if (!input) return;
       input.value = contact.name;
+      if (input.form === dailySearchForm) input.dataset.selectedContact = contact.name;
       picker.close();
       input.dispatchEvent(new Event('input', { bubbles: true }));
-      for (const suggestions of partySuggestions) suggestions.close();
+      for (const suggestions of [...partySuggestions, ...dailyPartySuggestions]) suggestions.close();
     });
     return option;
   });
 }
 
-async function openContactPicker(party) {
-  contactParty = party;
-  $('#contact-picker-title').textContent = party === 'sender' ? 'انتخاب طرف اول' : 'انتخاب طرف دوم';
+async function openContactPicker(input) {
+  contactPickerInput = input;
+  $('#contact-picker-title').textContent = {
+    sender: 'انتخاب طرف اول',
+    recipient: 'انتخاب طرف دوم',
+    description: 'انتخاب اسم حساب',
+  }[input.name];
   pickerSearch.value = '';
   $('#picker-list').replaceChildren(node('p', 'در حال بارگذاری مخاطبین…', 'contact-empty'));
   picker.showModal();
@@ -1481,6 +1495,7 @@ const partySuggestions = [...transferForm.querySelectorAll('[aria-autocomplete="
   .map(input => setupPartySuggestions(input));
 const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-autocomplete="list"]')]
   .map(input => setupPartySuggestions(input, true));
+const dailyPartySuggestions = dailySearchFields.map(input => setupPartySuggestions(input, false, true));
 const receiptEditForm = $('#receipt-edit-form');
 setupAmountKeypad(transferForm.elements.amount);
 setupAmountKeypad(receiptEditForm.elements.amount);
@@ -1502,7 +1517,7 @@ function openTransferForm(transfer = null) {
   });
 }
 
-function setupPartySuggestions(input, byCode = false) {
+function setupPartySuggestions(input, byCode = false, rememberSelection = byCode) {
   const list = $('#' + input.getAttribute('aria-controls'));
   let matches = [];
   let active = -1;
@@ -1516,14 +1531,14 @@ function setupPartySuggestions(input, byCode = false) {
 
   function choose(contact) {
     input.value = contact.name;
-    if (byCode) input.dataset.selectedContact = contact.name;
+    if (rememberSelection) input.dataset.selectedContact = contact.name;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     close();
   }
 
   function refresh() {
     if (document.activeElement !== input) return;
-    if (!contactKey(input.value)) {
+    if (!contactKey(input.value) || (input.form === dailySearchForm && input.dataset.selectedContact === input.value)) {
       close();
       return;
     }
@@ -1909,8 +1924,10 @@ pickerSearch.addEventListener('input', renderContactPicker);
 transferDialog.addEventListener('close', () => {
   for (const suggestions of partySuggestions) suggestions.close();
 });
-for (const button of transferForm.querySelectorAll('[data-pick-contact]')) {
-  button.addEventListener('click', () => openContactPicker(button.dataset.pickContact));
+for (const form of [transferForm, dailySearchForm]) {
+  for (const button of form.querySelectorAll('[data-pick-contact]')) {
+    button.addEventListener('click', () => openContactPicker(form.elements[button.dataset.pickContact]));
+  }
 }
 for (const button of document.querySelectorAll('dialog .close')) {
   button.addEventListener('click', () => button.closest('dialog').close());

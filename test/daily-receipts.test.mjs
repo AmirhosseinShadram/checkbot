@@ -30,3 +30,13 @@ test('daily total counts only receipts registered on the Tehran date, regardless
   assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-17').total, 1000000000n);
   assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-19').total, 8000000000n);
 });
+
+test('a contact selected from the list matches the exact normalized name, while manual typing remains partial', () => {
+  const created = '2026-12-18T10:00:00.000Z';
+  const entries = [
+    { id: 1, created, sender: 'علي كريمي', receipts: [{ id: 1, created, amount: '1000000000' }] },
+    { id: 2, created, sender: 'علی کریمی پور', receipts: [{ id: 2, created, amount: '2000000000' }] },
+  ];
+  assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18').total, 3000000000n);
+  assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18', { exact: true }).total, 1000000000n);
+});

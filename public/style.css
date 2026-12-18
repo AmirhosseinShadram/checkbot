@@ -731,12 +731,11 @@ a.menu-row::after {
   color: var(--muted);
   font-size: 0.75rem;
 }
-#daily-search-form { grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr)); gap: 10px; }
+#daily-search-form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #daily-search-form label { min-width: 0; gap: 4px; font-size: .875rem; font-weight: 600; }
 #daily-search-form input { width: 100%; min-height: 44px; font-size: max(1rem, 16px); font-weight: 400; }
-@media (max-width: 680px) {
-  #daily-search-form { grid-template-columns: minmax(0, 1fr); }
-}
+#daily-search-form .party-suggestions { position: static; grid-column: 1 / -1; margin-top: -3px; }
+#daily-search-form .party-field .outline { min-height: 44px; font-size: .8125rem; }
 .daily-result:empty { display: none; }
 .daily-result {
   padding: 12px;

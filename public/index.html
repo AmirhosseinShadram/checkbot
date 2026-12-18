@@ -324,16 +324,22 @@
     </main>
     <main id="daily" class="settings daily" hidden>
       <header><h1>جمع روز</h1><span id="daily-date" class="daily-date"></span></header>
-      <form id="daily-search-form" role="search" aria-label="جست‌وجو در جمع روز">
-        <label>شرح حواله (اسم حساب)
-          <input name="description" type="search" dir="auto" maxlength="250" aria-controls="daily-result-description">
-        </label>
-        <label>طرف اول (بستانکار)
-          <input name="sender" type="search" dir="auto" maxlength="100" aria-controls="daily-result-sender">
-        </label>
-        <label>طرف دوم (بدهکار)
-          <input name="recipient" type="search" dir="auto" maxlength="100" aria-controls="daily-result-recipient">
-        </label>
+      <form id="daily-search-form" role="search" aria-label="جست‌وجو در جمع روز" autocomplete="off">
+        <div class="party-field">
+          <label>شرح حواله (اسم حساب)<input name="description" type="search" dir="auto" maxlength="250" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="daily-description-suggestions" data-daily-result="daily-result-description"></label>
+          <button class="outline" type="button" data-pick-contact="description" aria-label="انتخاب شرح حواله (اسم حساب) از مخاطبین">انتخاب مخاطب</button>
+          <div id="daily-description-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد شرح حواله (اسم حساب)" hidden></div>
+        </div>
+        <div class="party-field">
+          <label>طرف اول (بستانکار)<input name="sender" type="search" dir="auto" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="daily-sender-suggestions" data-daily-result="daily-result-sender"></label>
+          <button class="outline" type="button" data-pick-contact="sender" aria-label="انتخاب طرف اول (بستانکار) از مخاطبین">انتخاب مخاطب</button>
+          <div id="daily-sender-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف اول (بستانکار)" hidden></div>
+        </div>
+        <div class="party-field">
+          <label>طرف دوم (بدهکار)<input name="recipient" type="search" dir="auto" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="daily-recipient-suggestions" data-daily-result="daily-result-recipient"></label>
+          <button class="outline" type="button" data-pick-contact="recipient" aria-label="انتخاب طرف دوم (بدهکار) از مخاطبین">انتخاب مخاطب</button>
+          <div id="daily-recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف دوم (بدهکار)" hidden></div>
+        </div>
       </form>
       <div id="daily-results" class="daily-results">
         <div id="daily-result-description" class="daily-result"></div>

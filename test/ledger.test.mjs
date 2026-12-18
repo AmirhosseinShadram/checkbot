@@ -52,6 +52,15 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const dailyModule = await fetch(base + '/daily-receipts.js');
     assert.equal(dailyModule.status, 200);
     assert.match(await dailyModule.text(), /export function dailyReceipts/);
+    const dailyPage = await fetch(base + '/reports');
+    assert.equal(dailyPage.status, 200);
+    const dailyHtml = await dailyPage.text();
+    for (const field of ['description', 'sender', 'recipient']) {
+      assert.ok(dailyHtml.includes('aria-controls="daily-' + field + '-suggestions" data-daily-result="daily-result-' + field + '"'));
+      assert.ok(dailyHtml.includes('data-pick-contact="' + field + '"'));
+      assert.ok(dailyHtml.includes('id="daily-' + field + '-suggestions"'));
+    }
+
 
     const reportDayPage = await fetch(base + '/section-5/day?date=2026-12-18');
     assert.equal(reportDayPage.status, 200);
