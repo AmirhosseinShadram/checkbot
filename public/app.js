@@ -49,6 +49,7 @@ const routes = new Map([
   ['/reports', 'daily'],
   ['/backup', 'backup'],
   ['/section-5', 'reports'],
+  ['/follow-ups', 'followups'],
   ['/settings', 'settings'],
   ['/settings/system-backup', 'system-backup'],
   ['/users', 'users'],
@@ -67,6 +68,7 @@ const resultBackLabels = new Map([
   ['/reports', 'بازگشت به جمع روز'],
   ['/backup', 'بازگشت به نتایج جست‌وجو'],
   ['/section-5', 'بازگشت به گزارش'],
+  ['/follow-ups', 'بازگشت به پیگیری‌ها'],
 ]);
 
 function resultBackPath() {
@@ -270,6 +272,7 @@ function showLogin() {
   users = [];
   selected = null;
   $('#transfers').replaceChildren();
+  $('#followups-list').replaceChildren();
   $('#daily-results').replaceChildren();
   $('#report-days').replaceChildren();
   $('#daily-search-form').reset();
@@ -327,6 +330,7 @@ function loadWorkspacePage(path, signal) {
       })]);
     case '/reports': return loadDaily(signal);
     case '/section-5': return loadReports(signal);
+    case '/follow-ups': return loadFollowups(signal);
   }
 }
 
@@ -338,8 +342,9 @@ function showWorkspacePage(url, mode) {
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   const settingsPage = ['/users', '/contacts', '/settings/app-order', '/settings/system-backup'].includes(path);
+  const activePath = settingsPage ? '/settings' : path === '/follow-ups' ? '/' : path;
   for (const link of workspace.querySelectorAll('.nav-links a')) {
-    if (link.pathname === (settingsPage ? '/settings' : path)) link.setAttribute('aria-current', 'page');
+    if (link.pathname === activePath) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   const screen = document.getElementById(routes.get(path));
@@ -783,6 +788,47 @@ function reportTransferLink(transfer, details) {
 
 function reportTransfer(transfer, details) {
   return transferItem(reportTransferLink(transfer, details), transfer);
+}
+
+function followupCard(entry) {
+  const { id, transfer, note, result } = entry;
+  const card = node('article', undefined, 'followup-entry');
+  card.dataset.followup = id;
+  card.append(node('span', result === null ? 'بلاتکلیف' : 'انجام شد',
+    'balance-badge ' + (result === null ? 'balance-remaining' : 'balance-excess')));
+  const link = reportTransferLink(transfer);
+  link.title = 'دیدن حواله و فیش‌ها';
+  card.append(link);
+  if (note) {
+    const text = node('p', note);
+    text.dir = 'auto';
+    card.append(node('strong', 'توضیح پیگیری'), text);
+  }
+  if (result !== null) {
+    const text = node('p', result);
+    text.dir = 'auto';
+    card.append(node('strong', 'نتیجهٔ پیگیری'), text);
+  }
+  const controls = node('div', undefined, 'settings-actions');
+  for (const [mode, label] of [
+    ['note', note ? 'ویرایش توضیح' : 'افزودن توضیح'],
+    ['result', result === null ? 'ثبت نتیجه و انجام' : 'ویرایش نتیجه'],
+    ['remove', 'برداشتن از پیگیری'],
+  ]) {
+    const button = node('button', label, 'outline');
+    button.type = 'button';
+    button.addEventListener('click', () => openFollowup(mode, entry));
+    controls.append(button);
+  }
+  card.append(controls);
+  return card;
+}
+
+async function loadFollowups(signal) {
+  const entries = await getPageData('follow-ups', signal);
+  const list = $('#followups-list');
+  list.replaceChildren(...entries.map(followupCard));
+  $('#followups-empty').hidden = entries.length !== 0;
 }
 
 function reportTransferWithReceipts(transfer, receiptsOpen) {
@@ -1520,6 +1566,7 @@ function openTransferActions(row, x, y) {
   const action = messageAction(row);
   if (!action) return false;
   menuRow = row;
+  $('#add-followup').hidden = action.resource !== 'transfers';
   $('#edit-transfer').textContent = 'ویرایش ' + action.label;
   $('#delete-transfer').textContent = 'حذف ' + action.label;
   actions.hidden = false;
@@ -1610,6 +1657,65 @@ $('#delete-transfer').addEventListener('click', () => {
     : 'این حواله و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.';
   row.focus();
   $('#delete-dialog').showModal();
+});
+const followupDialog = $('#followup-dialog');
+const followupForm = $('#followup-form');
+const followupText = $('#followup-text');
+const followupSubmit = $('#followup-submit');
+const clearFollowupNote = $('#followup-clear-note');
+let followupEditor;
+
+function openFollowup(mode, entry) {
+  const [title, label, submit] = {
+    add: ['افزودن به نیاز به پیگیری', 'دلیل پیگیری', 'افزودن به پیگیری'],
+    note: ['توضیح پیگیری', 'توضیح پیگیری', 'ذخیرهٔ توضیح'],
+    result: ['نتیجهٔ پیگیری', 'نتیجهٔ پیگیری', entry.result === null ? 'ثبت نتیجه و انجام' : 'ذخیرهٔ نتیجه'],
+    remove: ['برداشتن از پیگیری', '', 'برداشتن از پیگیری'],
+  }[mode];
+  followupEditor = { mode, entry };
+  const removing = mode === 'remove';
+  $('#followup-dialog-title').textContent = title;
+  $('#followup-text-label').textContent = label;
+  $('#followup-text-field').hidden = removing;
+  $('#followup-remove-message').hidden = !removing;
+  followupText.required = mode === 'add' || mode === 'result';
+  followupText.value = (mode === 'note' ? entry.note : mode === 'result' ? entry.result : '') ?? '';
+  clearFollowupNote.hidden = mode !== 'note' || !entry.note;
+  followupSubmit.textContent = submit;
+  followupSubmit.className = removing ? 'danger' : 'primary';
+  followupDialog.showModal();
+  (removing ? followupDialog.querySelector('.close') : followupText).focus();
+}
+
+clearFollowupNote.addEventListener('click', () => {
+  followupText.value = '';
+  followupForm.requestSubmit(followupSubmit);
+});
+bindForm(followupForm, async ({ text }) => {
+  const { mode, entry } = followupEditor;
+  if (mode === 'add') {
+    return { ...await api('follow-ups', { transferId: entry.id, note: text }), addedFromTransfer: true };
+  }
+  const path = 'follow-ups/' + entry.id;
+  if (mode === 'remove') return api(path, {}, 'DELETE');
+  return api(path, { [mode]: text }, 'PATCH');
+}, async result => {
+  if (result.addedFromTransfer) {
+    if (workspacePath === '/') await navigateWorkspace(new URL('/follow-ups', location.href), 'push');
+    if (result.existing) notify('این حواله از قبل در فهرست پیگیری است.');
+  } else if (workspacePath === '/follow-ups') {
+    await loadFollowups();
+    const card = $(`[data-followup="${result.id}"]`) ?? $('.followup-entry');
+    (card?.querySelector('a') ?? $('#followups')).focus({ preventScroll: true });
+  }
+});
+$('#add-followup').addEventListener('click', () => {
+  const row = menuRow;
+  const action = messageAction(row);
+  closeTransferActions();
+  if (action?.resource !== 'transfers') return;
+  row.focus();
+  openFollowup('add', action.item);
 });
 
 transferList.addEventListener('click', event => {

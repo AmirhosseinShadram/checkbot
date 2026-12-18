@@ -89,6 +89,14 @@ try {
   }
   migrateShops(db);
   configureBackup(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS transfer_followups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      transfer_id INTEGER NOT NULL UNIQUE REFERENCES transfers(id),
+      note TEXT NOT NULL CHECK(length(note) <= 500),
+      result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500)
+    );
+  `);
   if (!all('PRAGMA table_info(contacts)').some(column => column.name === 'accounting_code')) {
     db.exec("ALTER TABLE contacts ADD COLUMN accounting_code TEXT NOT NULL DEFAULT ''");
   }
@@ -111,7 +119,7 @@ const lifetime = 8 * 60 * 60;
 const secure = process.env.CHECKBOT_SECURE_COOKIE === '1' ? '; Secure' : '';
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup', '/follow-ups']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
@@ -485,7 +493,8 @@ function markChatRead(user, through) {
   return { unread: unreadChat(user) };
 }
 
-function transferRows(user) {
+function transferRows(user, onlyFollowed = false) {
+  const followed = onlyFollowed ? 'AND EXISTS (SELECT 1 FROM transfer_followups f WHERE f.transfer_id = t.id)' : '';
   const reactions = new Map();
   for (const { message_id, emoji } of all(
     "SELECT message_id, emoji FROM message_reactions WHERE user_id = ? AND target = 'transfer' AND emoji = 'fire'", user.id
@@ -495,7 +504,7 @@ function transferRows(user) {
   }
   const transfers = all(`
     SELECT t.*, COALESCE(t.imported_author, u.name) AS author FROM transfers t JOIN users u ON t.user_id = u.id
-    WHERE t.shop_id = ? AND t.deleted_at IS NULL ORDER BY t.id DESC
+    WHERE t.shop_id = ? AND t.deleted_at IS NULL ${followed} ORDER BY t.id DESC
   `, user.shop_id);
   const byId = new Map(transfers.map(transfer => {
     transfer.receipts = [];
@@ -506,12 +515,55 @@ function transferRows(user) {
   for (const receipt of all(`
     SELECT r.*, COALESCE(r.imported_author, u.name) AS author FROM receipts r JOIN users u ON r.user_id = u.id
     JOIN transfers t ON r.transfer_id = t.id
-    WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY r.id
+    WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ${followed} ORDER BY r.id
   `, user.shop_id)) {
     receipt.canEdit = true;
     byId.get(receipt.transfer_id)?.receipts.push(receipt);
   }
   return transfers;
+}
+
+function followupRows(user) {
+  return transaction(() => {
+    const transfers = new Map(transferRows(user, true).map(transfer => [transfer.id, transfer]));
+    return all(`
+      SELECT f.* FROM transfer_followups f JOIN transfers t ON t.id = f.transfer_id
+      WHERE t.shop_id = ? AND t.deleted_at IS NULL ORDER BY f.id
+    `, user.shop_id).map(({ id, transfer_id, note, result }) => ({ id, note, result, transfer: transfers.get(transfer_id) }));
+  });
+}
+
+function followupNote(value, required) {
+  if (!required && typeof value === 'string' && !value.trim()) return '';
+  return field(value, 'توضیح پیگیری', 500);
+}
+
+function mutateFollowup(shop, id, method, data) {
+  return transaction(() => {
+    if (method === 'POST') {
+      if (!Number.isSafeInteger(data.transferId) || data.transferId < 1) fail(400, 'شناسهٔ حواله نامعتبر است.');
+      const transfer = get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', data.transferId, shop);
+      if (!transfer) fail(404, 'حواله پیدا نشد.');
+      const note = followupNote(data.note, true);
+      const existing = get('SELECT id FROM transfer_followups WHERE transfer_id = ?', transfer.id);
+      if (existing) return { ...existing, existing: true };
+      const { lastInsertRowid } = run('INSERT INTO transfer_followups (transfer_id, note) VALUES (?, ?)', transfer.id, note);
+      return { id: lastInsertRowid };
+    }
+    const entry = get(`
+      SELECT f.* FROM transfer_followups f JOIN transfers t ON t.id = f.transfer_id
+      WHERE f.id = ? AND t.shop_id = ? AND t.deleted_at IS NULL
+    `, id, shop);
+    if (!entry) fail(404, 'پیگیری پیدا نشد.');
+    if (method === 'DELETE') {
+      run('DELETE FROM transfer_followups WHERE id = ?', id);
+    } else {
+      const note = data.note === undefined ? entry.note : followupNote(data.note, false);
+      const result = data.result === undefined ? entry.result : followupNote(data.result, true);
+      run('UPDATE transfer_followups SET note = ?, result = ? WHERE id = ?', note, result, id);
+    }
+    return { id };
+  });
 }
 
 function saveReaction(user, { target, id, emoji, active }) {
@@ -701,6 +753,14 @@ async function route(request, response, path) {
   }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
+  if (path === '/api/follow-ups') {
+    if (method === 'GET') return followupRows(user);
+    if (method === 'POST') return mutateFollowup(shop, null, method, await authorizedBody());
+  }
+  const followupPath = path.match(/^\/api\/follow-ups\/(\d{1,15})$/);
+  if (followupPath && ['PATCH', 'DELETE'].includes(method)) {
+    return mutateFollowup(shop, Number(followupPath[1]), method, await authorizedBody());
+  }
   if (method === 'POST' && path === '/api/backup/download') {
     const download = await prepareBackupDownload(request, session);
     response.statusCode = 201;

@@ -16,7 +16,7 @@ export const fullBackupFileLimit = 30 * 1024 * 1024;
 // Parent tables precede child tables. Authentication sessions are deliberately omitted.
 const tableNames = [
   'shops', 'users', 'transfers', 'receipts', 'contacts', 'message_reactions',
-  'chat_messages', 'chat_reads', 'backup_aliases',
+  'chat_messages', 'chat_reads', 'backup_aliases', 'transfer_followups',
 ];
 
 function failure(status, message) {
@@ -78,11 +78,13 @@ function matchesColumn(value, column) {
 }
 
 export function replaceWithFullBackup(db, snapshot) {
-  if (snapshot?.version !== 1 || !snapshot.tables || Object.keys(snapshot.tables).length !== tableNames.length) {
+  if (snapshot?.version !== 1 || !snapshot.tables
+      || Object.keys(snapshot.tables).some(table => !tableNames.includes(table))) {
     throw invalidBackup();
   }
   const plan = tableNames.map(table => {
-    const rows = snapshot.tables[table];
+    // Backups before follow-ups were added have no rows for this table.
+    const rows = table === 'transfer_followups' && !Object.hasOwn(snapshot.tables, table) ? [] : snapshot.tables[table];
     const columns = db.prepare(`PRAGMA table_info(${table})`).all();
     if (!Array.isArray(rows) || !columns.length) throw invalidBackup();
     for (const row of rows) {
