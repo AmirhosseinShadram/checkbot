@@ -20,7 +20,8 @@ db.exec(`
     password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin', 'accountant')), deleted_at TEXT
   );
   CREATE TABLE IF NOT EXISTS sessions (
-    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
+    token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL,
+    cookie_refreshed_at INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS transfers (
     id INTEGER PRIMARY KEY, amount TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
@@ -65,6 +66,9 @@ db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
 try {
   if (!all('PRAGMA table_info(users)').some(column => column.name === 'deleted_at')) {
     db.exec('ALTER TABLE users ADD COLUMN deleted_at TEXT');
+  }
+  if (!all('PRAGMA table_info(sessions)').some(column => column.name === 'cookie_refreshed_at')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN cookie_refreshed_at INTEGER NOT NULL DEFAULT 0');
   }
   const transferColumns = all('PRAGMA table_info(transfers)').map(column => column.name);
   if (!transferColumns.includes('description')) {
@@ -149,8 +153,14 @@ try {
 db.exec('PRAGMA foreign_keys = ON');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
-const lifetime = 8 * 60 * 60;
+// Browsers limit persistent cookies even when the server session has no deadline.
+const cookieLifetime = 400 * 24 * 60 * 60;
+const cookieRefreshInterval = 24 * 60 * 60 * 1000;
+const persistentSession = 0;
 const secure = process.env.CHECKBOT_SECURE_COOKIE === '1' ? '; Secure' : '';
+function sessionCookie(response, token, lifetime = cookieLifetime) {
+  response.setHeader('Set-Cookie', `checkbot=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${lifetime}${secure}`);
+}
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
 const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/section-5/day', '/chat', '/backup', '/follow-ups']);
@@ -412,13 +422,14 @@ function login(data, ip, response) {
   }
   loginAttempts.delete(ip);
   const token = randomBytes(32).toString('hex');
-  run('DELETE FROM sessions WHERE expires <= ?', time);
+  // Do not revive expired legacy sessions or delete persistent ones.
+  run('DELETE FROM sessions WHERE expires <> ? AND expires <= ?', persistentSession, time);
   const session = run(`
-    INSERT INTO sessions(token, user_id, expires)
-    SELECT ?, id, ? FROM users WHERE id = ? AND username = ? AND password = ? AND deleted_at IS NULL
-  `, hash(token), time + lifetime * 1000, user.id, username, user.password);
+    INSERT INTO sessions(token, user_id, expires, cookie_refreshed_at)
+    SELECT ?, id, ?, ? FROM users WHERE id = ? AND username = ? AND password = ? AND deleted_at IS NULL
+  `, hash(token), persistentSession, time, user.id, username, user.password);
   if (!session.changes) fail(401, 'نام کاربری یا رمز عبور درست نیست.');
-  response.setHeader('Set-Cookie', `checkbot=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${lifetime}${secure}`);
+  sessionCookie(response, token);
   return { id: user.id, role: user.role, name: user.name, shop_name: user.shop_name };
 }
 
@@ -618,12 +629,26 @@ function saveReaction(user, { target, id, emoji, active }) {
 
 function requireSession(token) {
   const user = token && get(`
-    SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name
+    SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name,
+      s.expires AS session_expires, s.cookie_refreshed_at
     FROM sessions s JOIN users u ON s.user_id = u.id LEFT JOIN shops ON shops.id = u.shop_id
-    WHERE s.token = ? AND s.expires > ? AND u.deleted_at IS NULL
-  `, token, Date.now());
+    WHERE s.token = ? AND (s.expires = ? OR s.expires > ?) AND u.deleted_at IS NULL
+  `, token, persistentSession, Date.now());
   if (!user) fail(401, 'ابتدا وارد حساب خود شوید.');
   return user;
+}
+
+// Only already-authenticated sessions are eligible for renewal. Old, still-valid
+// sessions are upgraded when their client next uses the app, never after expiry.
+function refreshSessionCookie(session, token, response, force = false) {
+  const time = Date.now();
+  const updated = run(`
+    UPDATE sessions SET expires = ?, cookie_refreshed_at = ?
+    WHERE token = ? AND (expires = ? OR expires > ?)
+      AND (expires <> ? OR cookie_refreshed_at <= ? OR ?)
+  `, persistentSession, time, session, persistentSession, time,
+    persistentSession, time - cookieRefreshInterval, Number(force));
+  if (updated.changes) sessionCookie(response, token);
 }
 
 function requireBackupAccess(session, full) {
@@ -694,7 +719,7 @@ async function handleBackupFile(request, response, session, { full, restoring })
     temporaryBackups.clear();
     backupStorageUsed = 0;
     loginAttempts.clear();
-    response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    sessionCookie(response, '', 0);
     return {};
   } finally {
     fullBackupBusy = false;
@@ -707,6 +732,12 @@ async function route(request, response, path) {
   const token = request.headers.cookie?.match(/(?:^|;\s*)checkbot=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = token && hash(token);
   const user = requireSession(session);
+  const opening = method === 'GET' && path === '/api/me';
+  const shouldRenew = opening || user.session_expires !== persistentSession
+    || user.cookie_refreshed_at <= Date.now() - cookieRefreshInterval;
+  if (shouldRenew && !(method === 'POST' && (path === '/api/logout' || path === '/api/system-backup/restore'))) {
+    refreshSessionCookie(session, token, response, opening);
+  }
   async function authorizedBody(limit) {
     const data = await body(request, limit);
     // Session access can be revoked while the request body is still arriving.
@@ -720,7 +751,7 @@ async function route(request, response, path) {
   if (method === 'POST' && path === '/api/logout') {
     await authorizedBody();
     run('DELETE FROM sessions WHERE token = ?', session);
-    response.setHeader('Set-Cookie', `checkbot=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`);
+    sessionCookie(response, '', 0);
     return {};
   }
   const backupFileAction = path.match(/^\/api\/(system|shop)-backup\/(export|restore)$/);
