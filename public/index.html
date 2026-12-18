@@ -259,17 +259,18 @@
     </main>
     <main id="daily" class="settings daily" hidden>
       <header><h1>جمع روز</h1><time id="daily-date" class="daily-date" lang="en" dir="ltr"></time></header>
-      <label for="daily-search">جست‌وجو در جمع روز
-        <input id="daily-search" type="search" placeholder="اسم حساب یا نام بستانکار و بدهکار">
-      </label>
-      <div id="daily-summary" class="daily-summary" aria-live="polite" hidden>
-        <div class="daily-total"><span>مبلغ حواله‌های امروز</span><bdi id="daily-expected">۰</bdi></div>
-        <div class="daily-total">
-          <span>جمع دریافتی امروز</span><bdi id="daily-paid">۰</bdi>
-          <small id="daily-paid-other" hidden>بابت حواله‌های روزهای دیگر <bdi id="daily-paid-other-amount">۰</bdi></small>
-        </div>
-        <div id="daily-difference" hidden><span id="daily-difference-label"></span><bdi id="daily-difference-amount"></bdi></div>
-      </div>
+      <form id="daily-search-form" role="search" aria-label="جست‌وجو در جمع روز">
+        <label for="daily-search">جست‌وجو در جمع روز
+          <input id="daily-search" type="search" placeholder="اسم حساب یا نام طرف حواله" maxlength="250">
+        </label>
+        <fieldset class="daily-fields">
+          <legend>جست‌وجو بر اساس</legend>
+          <label><input type="checkbox" name="daily-field" value="description" checked> شرح حواله (اسم حساب)</label>
+          <label><input type="checkbox" name="daily-field" value="sender"> طرف اول (بستانکار)</label>
+          <label><input type="checkbox" name="daily-field" value="recipient"> طرف دوم (بدهکار)</label>
+        </fieldset>
+      </form>
+      <p id="daily-status" class="contact-empty" role="status" hidden></p>
       <div id="daily-results" class="daily-results"></div>
     </main>
     <main id="reports" class="settings reports-page" hidden>

@@ -608,20 +608,45 @@ dialog h2 { font-size: 1rem; }
   color: var(--muted);
   font-size: 0.75rem;
 }
+.daily-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+}
+.daily-fields legend { margin-bottom: 4px; color: var(--muted); font-size: .8rem; }
+.daily-fields label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding-inline: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: .8rem;
+  cursor: pointer;
+}
+.daily-fields label:has(input:checked) { background: var(--bubble); border-color: var(--highlight-line); }
+.daily-fields input { min-height: 0; width: auto; margin: 0; accent-color: var(--accent); }
+.daily-role { min-width: 0; }
+.daily-role + .daily-role { margin-top: 10px; padding-top: 15px; border-top: 1px solid var(--line); }
+.daily-role > h2 { font-size: 1rem; }
 .daily-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
   gap: 8px;
-  margin-block: 12px 15px;
+  margin-block: 8px 15px;
 }
 .daily-summary > div { padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .daily-summary > .daily-total { background: var(--bubble); }
 .daily-summary span { display: block; font-size: 0.75rem; }
 .daily-summary bdi { font-size: 1.0625rem; font-weight: 700; overflow-wrap: anywhere; }
-#daily-paid-other { display: block; color: var(--muted); font-size: .75rem; }
-#daily-paid-other bdi { font-size: inherit; }
-#daily-difference { border-color: var(--line); }
-.daily-results { display: grid; gap: 8px; direction: ltr; }
+.daily-summary small { display: block; color: var(--muted); font-size: .75rem; }
+.daily-summary small bdi { font-size: inherit; }
+.daily-results { display: grid; gap: 8px; margin-top: 15px; }
 .daily-transfer {
   flex: none;
   min-width: min(255px, 100%);
@@ -633,10 +658,9 @@ dialog h2 { font-size: 1rem; }
   text-decoration: none;
 }
 .daily-transfer:hover { border-color: var(--highlight-line); }
-.daily-results .contact-empty { direction: rtl; }
-.daily-group { display: grid; gap: 7px; }
+.daily-group { display: grid; gap: 7px; direction: ltr; }
 .daily-group + .daily-group { margin-top: 7px; }
-.daily-group h2 { direction: rtl; font-size: .9rem; }
+.daily-group h3 { direction: rtl; font-size: .9rem; }
 .daily-transfer-details {
   display: grid;
   gap: 5px;
@@ -1204,7 +1228,6 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .receipt-form .amount-entry { grid-column: 1 / -1; }
   .app-order { padding-top: 12px; }
   .daily-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #daily-difference { grid-column: 1 / -1; }
   .report-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .reports-page { padding-inline: 12px; }
   .report-filter button { grid-column: 1 / -1; justify-self: start; }
