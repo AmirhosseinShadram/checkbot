@@ -1,3 +1,9 @@
+// Keep active conversations responsive while reducing background polling.
+export function chatRefreshDelay(inChat, failures = 0) {
+  const normal = inChat ? 2000 : 8000;
+  return failures ? Math.min(30000, Math.max(8000, normal * 2 ** Math.min(failures, 4))) : normal;
+}
+
 export function createChat(api) {
   const find = id => document.getElementById(id);
   const dialog = find('chat');
@@ -110,10 +116,13 @@ export function createChat(api) {
     const inChat = dialog.open;
     state.refreshAgain = false;
     state.refreshing = true;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 12000);
     try {
       if (inChat) {
         const firstPage = !state.loaded;
-        const batch = await api(firstPage ? 'chat' : 'chat?after=' + state.newest);
+        const batch = await api(firstPage ? 'chat' : 'chat?after=' + state.newest, undefined, 'GET', controller.signal);
+        state.failures = 0;
         if (session !== state || !dialog.open) return;
         const follow = firstPage || atBottom() || state.followSend;
         renderPresence(Array.isArray(batch.online) ? batch.online : null);
@@ -132,22 +141,25 @@ export function createChat(api) {
         unread(state.unread);
         await markRead();
       } else {
-        const result = await api('chat/unread');
+        const result = await api('chat/unread', undefined, 'GET', controller.signal);
+        state.failures = 0;
         if (session === state && !dialog.open) {
           state.unread = result.unread;
           unread(state.unread);
         }
       }
     } catch {
+      state.failures = (state.failures || 0) + 1;
       if (session === state && dialog.open) renderPresence(null);
       if (session === state && dialog.open && !state.loaded) {
         empty.textContent = 'دریافت پیام‌ها ناموفق بود. دوباره تلاش می‌شود.';
         empty.hidden = false;
       }
     } finally {
+      clearTimeout(deadline);
       state.refreshing = false;
       if (session === state && document.visibilityState === 'visible') {
-        timer = setTimeout(refresh, state.refreshAgain || inChat !== dialog.open ? 0 : 2000);
+        timer = setTimeout(refresh, state.refreshAgain || inChat !== dialog.open ? 0 : chatRefreshDelay(dialog.open, state.failures));
       }
     }
   }

@@ -159,6 +159,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const { body: transfers } = await request('/api/transfers', { cookie });
     assert.deepEqual(transfers.map(item => item.id), [adminTransfer.id, id]);
     assert.equal(transfers[0].canEdit, true);
+    assert.deepEqual((await request(transferPath, { cookie })).body, transfers.find(item => item.id === id));
+    await request('/api/transfers/' + removable.id, { cookie, status: 404 });
+    await request(transferPath, { status: 401 });
+
     const receiptId = transfers.find(item => item.id === id).receipts[0].id;
     const fire = { target: 'transfer', id, emoji: 'fire', active: true };
     const heart = { target: 'receipt', id: receiptId, emoji: 'heart', active: true };
@@ -166,6 +170,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal((await request('/api/transfers', { cookie: admin.cookie })).body.find(row => row.id === id).heart_closed, 1);
     await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
     assert.equal((await request('/api/transfers', { cookie: admin.cookie })).body.find(row => row.id === id).system_registered, 1);
+    assert.equal((await request(transferPath, { cookie })).body.system_registered, 1);
 
     await request('/api/reactions', { cookie, data: heart, status: 400 });
     const transferHeart = { ...fire, emoji: 'heart' };
@@ -290,6 +295,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request(receipts, { cookie: admin.cookie, data: { amount: '۱' }, status: 201 });
     const { body: [, withAdminReceipt] } = await request('/api/transfers', { cookie });
     assert.equal(withAdminReceipt.system_registered, 0);
+    assert.deepEqual((await request(transferPath, { cookie })).body, withAdminReceipt);
     await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
     const adminReceiptPath = '/api/receipts/' + withAdminReceipt.receipts.at(-1).id;
     assert.equal(withAdminReceipt.receipts.at(-1).canEdit, true);

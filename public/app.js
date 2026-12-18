@@ -39,6 +39,7 @@ let sessionGeneration = 0;
 let workspaceUser = null;
 let workspacePath = null;
 let navigation = null;
+let detailRefreshSequence = 0;
 
 const workspace = $('#workspace');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -107,8 +108,18 @@ async function api(path, data, method = 'POST', signal) {
   const options = data === undefined ? {} : data instanceof FormData
     ? { method, body: data }
     : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
-  const response = await fetch('/api/' + path, { ...options, signal });
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch('/api/' + path, { ...options, signal });
+    result = await response.json();
+  } catch (issue) {
+    signal?.throwIfAborted();
+    if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError');
+    const message = options.method && options.method !== 'GET'
+      ? 'پاسخ سرور دریافت نشد؛ قبل از تلاش دوباره، بررسی کنید که تغییر ثبت نشده باشد.'
+      : 'دریافت اطلاعات از سرور ناموفق بود. اتصال اینترنت را بررسی کنید.';
+    throw Object.assign(new Error(message), { status: response?.status, cause: issue });
+  }
   signal?.throwIfAborted();
   if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError');
   if (!response.ok) {
@@ -1282,8 +1293,12 @@ function renderDetail() {
     try {
       await api('transfers/' + transfer.id + '/system-registration', { registered: !transfer.system_registered }, 'PATCH');
       if (workspacePath === '/' && selected === transfer.id) {
-        await loadTransfers();
-        $('.system-registration')?.focus({ preventScroll: true });
+        try {
+          await refreshDetailTransfer(transfer.id);
+          $('.system-registration')?.focus({ preventScroll: true });
+        } catch {
+          notify('وضعیت ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.');
+        }
       }
     } catch (issue) {
       notify(issue.message);
@@ -1342,7 +1357,7 @@ function createReceiptForm(transferId) {
   input.addEventListener('click', () => requestAnimationFrame(revealLatestReceipt));
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
     if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
-    await loadTransfers();
+    await refreshSavedDetail(transferId);
     if (form.isConnected) requestAnimationFrame(revealLatestReceipt);
   });
   return form;
@@ -1386,10 +1401,38 @@ mobileReceiptView.addEventListener('change', updateReceiptKeyboardInset);
 receiptDetail.addEventListener('focusin', updateReceiptKeyboardInset);
 
 async function loadTransfers(signal) {
+  ++detailRefreshSequence;
   transfers = await getPageData('transfers', signal);
   renderList();
   if (!signal) renderDetail();
 }
+
+// The detailed screen needs only its own transfer after a successful mutation.
+// The full ledger is still loaded on navigation, so reports and other shops'
+// records never depend on a partial response.
+async function refreshDetailTransfer(transferId) {
+  if (workspacePath !== '/' || navigation) return;
+  if (selected === null) return loadTransfers();
+  if (selected !== transferId) return;
+  const sequence = ++detailRefreshSequence;
+  const updated = await getPageData('transfers/' + transferId);
+  if (sequence !== detailRefreshSequence || workspacePath !== '/' || navigation || selected !== transferId) return;
+  const index = transfers.findIndex(item => item.id === transferId);
+  if (index < 0) return;
+  transfers[index] = updated;
+  renderDetail();
+}
+
+async function refreshSavedDetail(transferId) {
+  try {
+    await refreshDetailTransfer(transferId);
+  } catch (issue) {
+    if (issue.name !== 'AbortError' && issue.status !== 401) {
+      notify('تغییر ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.');
+    }
+  }
+}
+
 
 async function loadUsers(signal) {
   users = await getPageData('users', signal);
@@ -1870,6 +1913,7 @@ $('#back-to-ledger').addEventListener('click', () => {
   }
   const previous = selected;
   selected = null;
+  renderList();
   renderDetail();
   $('#detail').classList.remove('screen-enter');
   $('#ledger').classList.add('screen-enter');
@@ -2057,13 +2101,18 @@ bindForm($('#login-form'), data => api('login', data), showWorkspace);
 bindForm(transferForm, data => {
   if (editing === null) return api('transfers', data);
   return api('transfers/' + editing, data, 'PATCH');
-}, async () => {
+}, async ({ id }) => {
   const created = editing === null;
-  await loadTransfers();
+  if (!created && selected === id) await refreshSavedDetail(id);
+  else await loadTransfers();
   if (created) scrollToLatestTransfer();
 });
-bindForm(receiptEditForm, data => api('receipts/' + editingReceipt, data, 'PATCH'), async ({ id }) => {
-  await loadTransfers();
+bindForm(receiptEditForm, async data => {
+  const transferId = selected;
+  const result = await api('receipts/' + editingReceipt, data, 'PATCH');
+  return { ...result, transferId };
+}, async ({ id, transferId }) => {
+  await refreshSavedDetail(transferId);
   $(`[data-receipt="${id}"]`)?.focus();
 });
 bindForm($('#delete-form'), async () => {
@@ -2075,7 +2124,8 @@ bindForm($('#delete-form'), async () => {
     history.back();
     return;
   }
-  await loadTransfers();
+  if (action.resource === 'receipts') await refreshSavedDetail(action.item.transfer_id);
+  else await loadTransfers();
   (action.resource === 'receipts' ? $('.receipt-form input') : $('#new-transfer'))?.focus();
 });
 bindForm(userForm, async data => {

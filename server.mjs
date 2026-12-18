@@ -568,14 +568,16 @@ function markChatRead(user, through) {
   return { unread: unreadChat(user) };
 }
 
-function transferRows(user, onlyFollowed = false) {
+function transferRows(user, onlyFollowed = false, transferId = null) {
+  const specific = transferId === null ? "" : "AND t.id = ?";
+  const params = transferId === null ? [user.shop_id] : [user.shop_id, transferId];
   const followed = onlyFollowed ? 'AND EXISTS (SELECT 1 FROM transfer_followups f WHERE f.transfer_id = t.id)' : '';
   const transfers = all(`
     SELECT t.*, COALESCE(t.imported_author, u.name) AS author, COALESCE(f.pending, 0) AS followup_pending
     FROM transfers t JOIN users u ON t.user_id = u.id
     LEFT JOIN transfer_followups f ON f.transfer_id = t.id
-    WHERE t.shop_id = ? AND t.deleted_at IS NULL ${followed} ORDER BY t.id DESC
-  `, user.shop_id);
+    WHERE t.shop_id = ? AND t.deleted_at IS NULL ${followed} ${specific} ORDER BY t.id DESC
+  `, ...params);
   const byId = new Map(transfers.map(transfer => {
     transfer.receipts = [];
     transfer.canEdit = true;
@@ -585,8 +587,8 @@ function transferRows(user, onlyFollowed = false) {
   for (const receipt of all(`
     SELECT r.*, COALESCE(r.imported_author, u.name) AS author FROM receipts r JOIN users u ON r.user_id = u.id
     JOIN transfers t ON r.transfer_id = t.id
-    WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ${followed} ORDER BY r.id
-  `, user.shop_id)) {
+    WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ${followed} ${specific} ORDER BY r.id
+  `, ...params)) {
     receipt.canEdit = true;
     byId.get(receipt.transfer_id)?.receipts.push(receipt);
   }
@@ -946,6 +948,11 @@ async function route(request, response, path) {
     });
   }
   const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);
+  if (transferPath && method === 'GET') {
+    const [transfer] = transferRows(user, false, Number(transferPath[1]));
+    if (!transfer) fail(404, 'حواله پیدا نشد.');
+    return transfer;
+  }
   if (transferPath && ['PATCH', 'DELETE'].includes(method)) {
     const data = await authorizedBody();
     return transaction(() => {

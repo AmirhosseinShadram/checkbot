@@ -112,6 +112,10 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     assert.deepEqual((await api('transfers', two)).body, []);
     assert.deepEqual((await api('contacts', two)).body, []);
     assert.equal((await api('transfers', one)).body[0].receipts[0].id, receipt.id);
+    assert.deepEqual((await api('transfers/' + transfer.id, one)).body, (await api('transfers', one)).body[0]);
+    await api('transfers/' + transfer.id, two, { status: 404 });
+    await api('transfers/' + transfer.id, foreign.cookie, { status: 404 });
+
     await api('transfers/' + transfer.id, two, mutate('DELETE'));
     await api('transfers/' + transfer.id, foreign.cookie, mutate('PATCH'));
     await api('transfers/' + transfer.id + '/receipts', two, { data: { amount: '6' }, status: 404 });
