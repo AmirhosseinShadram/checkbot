@@ -717,10 +717,10 @@ function transferMessage(transfer, { showProgress = false, highlighted = {}, tim
   return message;
 }
 
-function transferPreview(transfer, { highlighted, timestamp, interactive = true } = {}) {
+function transferPreview(transfer, { highlighted, timestamp, interactive = true, showPaid = false } = {}) {
   const intro = node('div', undefined, 'original-message');
   intro.append(transferMessage(transfer, { showProgress: true, highlighted, timestamp }), reactionBar(transfer, interactive));
-  return transferItem(intro, transfer);
+  return transferItem(intro, transfer, { showPaid });
 }
 
 function transferProgress(transfer) {
@@ -754,9 +754,10 @@ function transferProgress(transfer) {
   return progress;
 }
 
-function transferItem(card, transfer) {
+function transferItem(card, transfer, { showPaid = false } = {}) {
   const item = node('div', undefined, 'transfer-item');
   item.dataset.balanceTransfer = transfer.id;
+  if (showPaid) item.dataset.showPaid = "true";
   card.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
   card.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
   item.append(card);
@@ -767,8 +768,16 @@ function transferItem(card, transfer) {
 function renderTransferBalance(item, transfer) {
   const reportBalance = item.querySelector('.report-balance');
   const container = reportBalance ?? item.querySelector(':scope > :is(.row, .original-message) > .reactions') ?? item;
-  container.querySelector(':scope > .balance-badge')?.remove();
-  const difference = deposited(transfer) - BigInt(transfer.amount);
+  for (const badge of container.querySelectorAll(':scope > .balance-badge')) badge.remove();
+  const paid = deposited(transfer);
+  const showPaid = item.dataset.showPaid === 'true';
+  if (showPaid) {
+    const badge = node('span', 'واریزی ', 'balance-badge balance-paid');
+    badge.dir = 'rtl';
+    badge.append(node('bdi', money(paid)));
+    container.append(badge);
+  }
+  const difference = paid - BigInt(transfer.amount);
   if (difference !== 0n) {
     const excess = difference > 0n;
     const status = excess ? 'اضافه‌واریز' : (transfer.heart_closed ? 'کسری' : 'مانده');
@@ -779,6 +788,11 @@ function renderTransferBalance(item, transfer) {
     container.append(badge);
   } else if (reportBalance) {
     container.append(node('span', 'تسویه‌شده', 'balance-badge report-balance-settled'));
+  } else if (showPaid) {
+    const badge = node('span', 'مانده ', 'balance-badge balance-remaining');
+    badge.dir = 'rtl';
+    badge.append(node('bdi', money(0n)));
+    container.append(badge);
   }
 }
 
@@ -969,7 +983,7 @@ function dailyReceiptRow({ transfer, receipt }, names) {
     : transfer.sender + ' به ' + transfer.recipient;
   info.append(node('strong', parties));
   if (!names.description && transfer.description?.trim()) {
-    info.append(node('span', transfer.description, 'daily-receipt-account'));
+    info.append(node('span', 'اسم حساب: ' + transfer.description, 'daily-receipt-account'));
   }
   const clock = node('time', 'ساعت ' + time.format(new Date(receipt.created)));
   clock.dateTime = receipt.created;
@@ -1247,14 +1261,17 @@ function renderDetail() {
   $('#receipt-sort-control').hidden = transfer.receipts.length < 2;
   const existingForm = conversation.querySelector('.receipt-form');
   if (existingForm?.dataset.transferId !== String(transfer.id)) receiptSort.value = 'date';
-  const preview = transferPreview(transfer);
+  const preview = transferPreview(transfer, { showPaid: true });
   if (transfer.canEdit) {
     const card = preview.querySelector('.original-message');
     card.dataset.transfer = transfer.id;
     card.tabIndex = 0;
     card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
   }
-  const registration = node('button', transfer.system_registered ? '✓ ثبت‌شده در سیستم' : 'ثبت در سیستم', 'outline system-registration');
+  const registration = node('button', undefined, 'system-registration');
+  const mark = node('span', transfer.system_registered ? '✓' : '', 'system-registration-mark');
+  mark.setAttribute('aria-hidden', 'true');
+  registration.append(mark, node('span', transfer.system_registered ? 'ثبت‌شده در سیستم' : 'ثبت در سیستم'));
   registration.type = 'button';
   registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
   registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم' : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
@@ -1273,7 +1290,7 @@ function renderDetail() {
       registration.disabled = false;
     }
   });
-  const messages = [dateDivider(transfer.created), preview, registration, receiptThread(transfer)];
+  const messages = [dateDivider(transfer.created), preview, receiptThread(transfer), registration];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
       if (child !== existingForm) child.remove();

@@ -444,6 +444,8 @@ input::placeholder { color: var(--muted); }
 .balance-shortage { color: var(--shortage-text); background: var(--shortage-bg); border-color: var(--shortage-line); }
 .balance-excess { color: var(--excess-text); background: var(--excess-bg); border-color: var(--excess-line); }
 .balance-remaining { color: var(--highlight-text); background: var(--highlight); border-color: var(--highlight-line); }
+.balance-paid { color: var(--accent); background: var(--inset); border-color: var(--line); }
+[data-show-paid] .original-message > .reactions { flex-wrap: wrap; }
 .message-label { display: block; color: var(--accent); font-size: 0.75rem; font-weight: bold; }
 .transfer-message small { display: block; max-width: 140px; font-size: 0.6875rem; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .thread-link {
@@ -953,17 +955,41 @@ a.menu-row::after {
   font-size: .75rem;
   font-weight: 700;
 }
-.system-registration.outline {
-  align-self: flex-start;
-  margin-top: 12px;
-  min-height: 44px;
-  padding-inline: 16px;
+.system-registration {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  align-self: stretch;
+  min-height: 48px;
+  margin-bottom: 12px;
+  padding: 9px 16px;
+  border: 1px dashed var(--highlight-line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--highlight-text);
+  font-weight: 700;
+  direction: rtl;
+}
+.system-registration-mark {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-radius: 5px;
+  font-size: .9rem;
+  line-height: 1;
 }
 .system-registration[aria-pressed="true"] {
+  border-style: solid;
   border-color: var(--registered-line);
   color: var(--excess-text);
   background: var(--excess-bg);
 }
+.system-registration[aria-pressed="true"] .system-registration-mark { background: var(--registered-tint); }
+.system-registration:hover:not(:disabled) { border-color: currentColor; }
 .system-registration:disabled { cursor: default; }
 
 .report-transfer .report-transfer-link { display: block; min-width: 0; border: 0; border-radius: 12px 12px 0 0; }
