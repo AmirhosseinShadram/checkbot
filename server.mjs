@@ -95,15 +95,20 @@ try {
       transfer_id INTEGER NOT NULL UNIQUE REFERENCES transfers(id),
       note TEXT NOT NULL CHECK(length(note) <= 500),
       result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500),
-      pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL))
+      pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL)),
+      added_at TEXT
     );
   `);
-  if (!all('PRAGMA table_info(transfer_followups)').some(column => column.name === 'pending')) {
+  const followupColumns = all('PRAGMA table_info(transfer_followups)').map(column => column.name);
+  if (!followupColumns.includes('pending')) {
     db.exec(`
       ALTER TABLE transfer_followups ADD COLUMN pending INTEGER NOT NULL DEFAULT 1
         CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL));
       UPDATE transfer_followups SET pending = 0 WHERE result IS NOT NULL;
     `);
+  }
+  if (!followupColumns.includes('added_at')) {
+    db.exec('ALTER TABLE transfer_followups ADD COLUMN added_at TEXT');
   }
   if (!all('PRAGMA table_info(contacts)').some(column => column.name === 'accounting_code')) {
     db.exec("ALTER TABLE contacts ADD COLUMN accounting_code TEXT NOT NULL DEFAULT ''");
@@ -539,7 +544,9 @@ function followupRows(user) {
     return all(`
       SELECT f.* FROM transfer_followups f JOIN transfers t ON t.id = f.transfer_id
       WHERE t.shop_id = ? AND t.deleted_at IS NULL ORDER BY f.id
-    `, user.shop_id).map(({ id, transfer_id, note, result }) => ({ id, note, result, transfer: transfers.get(transfer_id) }));
+    `, user.shop_id).map(({ id, transfer_id, note, result, added_at }) => ({
+      id, note, result, added_at, transfer: transfers.get(transfer_id),
+    }));
   });
 }
 
@@ -557,7 +564,8 @@ function mutateFollowup(shop, id, method, data) {
       const note = followupNote(data.note, true);
       const existing = get('SELECT id FROM transfer_followups WHERE transfer_id = ?', transfer.id);
       if (existing) return { ...existing, existing: true };
-      const { lastInsertRowid } = run('INSERT INTO transfer_followups (transfer_id, note) VALUES (?, ?)', transfer.id, note);
+      const { lastInsertRowid } = run('INSERT INTO transfer_followups (transfer_id, note, added_at) VALUES (?, ?, ?)',
+        transfer.id, note, now());
       return { id: lastInsertRowid };
     }
     const entry = get(`

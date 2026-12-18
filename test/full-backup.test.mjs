@@ -121,8 +121,11 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
     assert.equal(snapshot.tables.transfer_followups[0].pending, 1);
+    const addedAt = snapshot.tables.transfer_followups[0].added_at;
+    assert.ok(Number.isFinite(Date.parse(addedAt)));
     const oldFollowupSnapshot = structuredClone(snapshot);
     delete oldFollowupSnapshot.tables.transfer_followups[0].pending;
+    delete oldFollowupSnapshot.tables.transfer_followups[0].added_at;
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
@@ -166,11 +169,13 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(entries[0].note, 'گرفتن تأیید');
     assert.equal(entries[0].result, 'تأیید دریافت شد');
     assert.equal(entries[0].transfer.followup_pending, 1);
+    assert.equal(entries[0].added_at, addedAt);
     const signedInRoot = await login('superadmin', superPassword);
     await restore(oldFollowupFile, { cookie: signedInRoot });
     const oldFollowupAdmin = await login('admin', adminPassword);
     const oldFollowups = await (await request('/api/follow-ups', { cookie: oldFollowupAdmin })).json();
     assert.equal(oldFollowups[0].transfer.followup_pending, 0);
+    assert.equal(oldFollowups[0].added_at, null);
     const legacyRoot = await login('superadmin', superPassword);
     await restore(legacyFile, { cookie: legacyRoot });
     const legacyAdmin = await login('admin', adminPassword);

@@ -802,6 +802,9 @@ function followupCard(entry) {
   card.classList.toggle('is-followup-pending', pending);
   card.append(node('span', pending ? 'بلاتکلیف' : 'انجام شد',
     'balance-badge ' + (pending ? 'followup-pending-tag' : 'balance-excess')));
+  const transferDate = node('div', undefined, 'followup-transfer-date');
+  transferDate.append(node('span', 'تاریخ حواله'), pairedDates(new Date(transfer.created), fullDate));
+  card.append(transferDate);
   const link = reportTransferLink(transfer);
   link.append(node('span', 'باز کردن حواله و ثبت فیش', 'followup-open-label'));
   card.append(link);
@@ -849,7 +852,22 @@ function followupCard(entry) {
 async function loadFollowups(signal) {
   const entries = await getPageData('follow-ups', signal);
   const list = $('#followups-list');
-  list.replaceChildren(...entries.map(followupCard));
+  const days = new Map();
+  for (const entry of entries) {
+    const added = entry.added_at ? new Date(entry.added_at) : null;
+    const day = added && Number.isFinite(added.getTime()) ? dayKey.format(added) : '';
+    if (!days.has(day)) {
+      const group = node('section', undefined, 'followup-day');
+      const heading = node('h2', day ? 'افزوده‌شده در ' : 'تاریخ افزودن نامشخص');
+      heading.id = 'followup-day-' + (day || 'unknown');
+      if (day) heading.append(pairedDates(added, fullDate));
+      group.setAttribute('aria-labelledby', heading.id);
+      group.append(heading);
+      days.set(day, group);
+    }
+    days.get(day).append(followupCard(entry));
+  }
+  list.replaceChildren(...[...days.keys()].sort().map(day => days.get(day)));
   $('#followups-empty').hidden = entries.length !== 0;
 }
 

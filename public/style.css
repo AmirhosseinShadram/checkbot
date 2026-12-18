@@ -218,7 +218,18 @@ input::placeholder { color: var(--muted); }
 }
 .ledger-filter > summary::-webkit-details-marker { display: none; }
 .ledger-filter > summary .nav-icon { width: 22px; height: 22px; }
-.followups-list { display: grid; gap: 12px; }
+.followups-list { display: grid; gap: 18px; }
+.followup-day { display: grid; gap: 10px; min-width: 0; }
+.followup-day h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: .875rem;
+}
+.followup-transfer-date { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); font-size: .75rem; }
 .followup-entry {
   display: grid;
   min-width: 0;
