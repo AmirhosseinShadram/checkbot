@@ -513,8 +513,8 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
 .receipt-date { display: block; margin-top: 4px; font-size: .7rem; }
 .receipt[tabindex="0"] { cursor: context-menu; }
 .receipt strong { font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
-.receipt p { direction: rtl; }
-.receipt-code { margin-top: 3px; color: var(--muted); font-size: 0.75rem; }
+.receipt p:not([dir]) { direction: rtl; }
+.receipt-description { margin-top: 3px; color: var(--muted); font-size: 0.75rem; }
 .receipt small { font-size: 0.625rem; white-space: nowrap; }
 .receipt-form {
   display: grid;

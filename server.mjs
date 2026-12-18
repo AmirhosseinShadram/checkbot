@@ -239,7 +239,7 @@ function amount(value) {
 }
 
 function trackingCode(value) {
-  return typeof value === 'string' && !value.trim() ? '' : field(value, 'کد پیگیری', 100);
+  return typeof value === 'string' && !value.trim() ? '' : field(value, 'توضیحات فیش', 100);
 }
 
 async function readBody(request, limit) {

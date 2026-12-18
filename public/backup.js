@@ -48,7 +48,7 @@ time,bdi{font-variant-numeric:tabular-nums}
 .receipt-row{padding:7px 11px;border:1px solid #d5e1e7;border-radius:9px;background:#fff}
 .receipt-row .record-meta{margin-top:1px}
 .receipt-row strong{color:#14526a}
-.receipt-code{color:#344e60}
+.receipt-description{color:#344e60}
 .receipt-note{white-space:pre-wrap}
 @media(max-width:440px){
   .transfer-heading{grid-template-columns:minmax(0,1fr)}
@@ -159,7 +159,7 @@ export function createBackup({
       if (matched) entry.classList.add('backup-receipt-match');
       entry.append(receiptMessage(receipt, {
         highlightAmount: matched && highlighted.receiptAmount,
-        highlightTracking: matched && highlighted.tracking,
+        highlightDescription: matched && highlighted.receiptDescription,
       }));
       return entry;
     }, dayKey.format(new Date(transfer.created)));
@@ -216,13 +216,13 @@ export function createBackup({
     const sender = partyFilter('sender', filters.sender);
     const recipient = partyFilter('recipient', filters.recipient);
     const description = contactKey(digits(filters.description));
-    const tracking = contactKey(digits(filters.trackingCode));
+    const receiptDescription = contactKey(digits(filters.receiptDescription));
     const transferAmount = filters.transferAmount ? searchAmount(filters.transferAmount) : undefined;
     const receiptAmount = filters.receiptAmount ? searchAmount(filters.receiptAmount) : undefined;
     const reversed = Boolean(start && end && start > end);
     const invalidTransfer = transferAmount === null;
     const invalidReceipt = receiptAmount === null;
-    const receiptFilter = Boolean(tracking) || receiptAmount !== undefined;
+    const receiptFilter = Boolean(receiptDescription) || receiptAmount !== undefined;
     const hasFilter = Boolean(start || end || sender.term || recipient.term || description || receiptFilter
       || transferAmount !== undefined);
     from.setAttribute('aria-invalid', String(reversed));
@@ -258,7 +258,7 @@ export function createBackup({
       if (transferAmount !== undefined && BigInt(transfer.amount) !== transferAmount) continue;
       let matchedReceipts;
       if (receiptFilter) {
-        matchedReceipts = new Set(transfer.receipts.filter(receipt => textMatch(receipt.tracking_code, tracking)
+        matchedReceipts = new Set(transfer.receipts.filter(receipt => textMatch(receipt.tracking_code, receiptDescription)
           && (receiptAmount === undefined || BigInt(receipt.amount) === receiptAmount)).map(receipt => receipt.id));
         if (!matchedReceipts.size) continue;
       }
@@ -266,7 +266,7 @@ export function createBackup({
     }
     const fragment = document.createDocumentFragment();
     const highlighted = {
-      sender: sender.term, recipient: recipient.term, description, tracking,
+      sender: sender.term, recipient: recipient.term, description, receiptDescription,
       date: Boolean(start || end),
       transferAmount: transferAmount !== undefined,
       receiptAmount: receiptAmount !== undefined,
@@ -321,11 +321,11 @@ export function createBackup({
         const main = node('div', undefined, 'receipt-heading');
         const receiptAmount = node('strong');
         receiptAmount.append(node('bdi', money(receipt.amount)));
-        const tracking = node('span', 'کد پیگیری ', 'receipt-code');
-        const code = node('bdi', receipt.tracking_code || 'ثبت نشده');
-        if (receipt.tracking_code) code.dir = 'ltr';
-        tracking.append(code);
-        main.append(receiptAmount, tracking);
+        main.append(receiptAmount);
+        if (receipt.tracking_code) {
+          const description = node('bdi', receipt.tracking_code, 'receipt-description');
+          main.append(description);
+        }
         row.append(main);
         const receiptDay = dayKey.format(new Date(receipt.created));
         row.append(recordTime(receipt, receiptDay !== transferDay));

@@ -250,7 +250,7 @@
         <fieldset class="backup-filter-group">
           <legend>مشخصات فیش</legend>
           <div class="backup-filter-fields backup-receipt-filters">
-            <label>کد پیگیری فیش<input type="search" name="trackingCode" maxlength="100"></label>
+            <label>توضیحات فیش<input type="search" name="receiptDescription" dir="auto" maxlength="100"></label>
             <label>مبلغ فیش<input type="search" name="receiptAmount" inputmode="decimal" maxlength="40"></label>
           </div>
         </fieldset>
@@ -406,7 +406,7 @@
         <label for="receipt-edit-amount">مبلغ فیش (میلیون تومان)</label>
         <div class="amount-controls"><input id="receipt-edit-amount" name="amount" inputmode="decimal" autocomplete="off" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></div>
       </div>
-      <label>کد پیگیری (اختیاری)<input name="trackingCode" dir="ltr" maxlength="100" autocomplete="off"></label>
+      <label>توضیحات (اختیاری)<input name="trackingCode" dir="auto" maxlength="100" autocomplete="off"></label>
       <button class="primary">ذخیرهٔ تغییرات</button>
     </form>
   </dialog>

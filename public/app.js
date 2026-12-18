@@ -1063,7 +1063,7 @@ function matchesLedgerFilter(transfer) {
     || (ledgerFilters.has('excess') && difference > 0n);
 }
 
-function receiptMessage(receipt, { highlightAmount, highlightTracking } = {}) {
+function receiptMessage(receipt, { highlightAmount, highlightDescription } = {}) {
   const info = node('div');
   const amount = node('strong');
   const value = money(receipt.amount);
@@ -1071,11 +1071,12 @@ function receiptMessage(receipt, { highlightAmount, highlightTracking } = {}) {
   info.append(node('span', receipt.author, 'message-label'), amount);
   if (receipt.note) info.append(node('p', receipt.note));
   if (receipt.tracking_code) {
-    const code = node('p', 'کد پیگیری ', 'receipt-code');
-    const tracking = node('bdi');
-    tracking.append(highlightTracking ? node('mark', receipt.tracking_code, 'transfer-search-match') : receipt.tracking_code);
-    code.append(tracking);
-    info.append(code);
+    const description = node('p', undefined, 'receipt-description');
+    description.dir = 'auto';
+    description.append(highlightDescription
+      ? node('mark', receipt.tracking_code, 'transfer-search-match')
+      : receipt.tracking_code);
+    info.append(description);
   }
   const message = node('div', undefined, 'receipt-message');
   message.append(info, node('small', time.format(new Date(receipt.created))));
@@ -1168,13 +1169,13 @@ function createReceiptForm(transferId) {
   input.required = true;
   input.placeholder = 'مبلغ فیش (مثلاً ۱۲۵.۵۰۰)';
   input.setAttribute('aria-label', 'مبلغ فیش (میلیون تومان)');
-  const code = node('input');
-  code.name = 'trackingCode';
-  code.dir = 'auto';
-  code.maxLength = 100;
-  code.autocomplete = 'off';
-  code.placeholder = 'کد پیگیری (اختیاری)';
-  code.setAttribute('aria-label', code.placeholder);
+  const description = node('input');
+  description.name = 'trackingCode';
+  description.dir = 'auto';
+  description.maxLength = 100;
+  description.autocomplete = 'off';
+  description.placeholder = 'توضیحات (اختیاری)';
+  description.setAttribute('aria-label', description.placeholder);
   const amountEntry = node('div', undefined, 'amount-entry');
   const controls = node('div', undefined, 'amount-controls');
   controls.append(input);
@@ -1182,14 +1183,14 @@ function createReceiptForm(transferId) {
   const submit = node('button', 'ثبت فیش', 'primary');
   submit.type = 'submit';
   if (useAmountKeypad) {
-    amountEntry.append(code);
+    amountEntry.append(description);
     form.append(amountEntry, submit);
   } else {
-    form.append(amountEntry, code, submit);
+    form.append(amountEntry, description, submit);
   }
   setupAmountKeypad(input);
   form.addEventListener('focusin', event => {
-    if (event.target === input || event.target === code) requestAnimationFrame(revealLatestReceipt);
+    if (event.target === input || event.target === description) requestAnimationFrame(revealLatestReceipt);
   });
   input.addEventListener('click', () => requestAnimationFrame(revealLatestReceipt));
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
