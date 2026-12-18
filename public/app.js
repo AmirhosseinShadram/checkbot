@@ -884,7 +884,7 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
   result.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
   const transferLink = reportTransferLink(transfer);
   transferLink.classList.add('report-transfer-link');
-  result.append(transferLink, reactionBar(transfer));
+  result.append(transferLink, reactionBar(transfer, false));
   const balance = node('span', undefined, 'report-balance');
   if (transfer.receipts.length) {
     const receipts = node('details', undefined, 'report-receipts');
