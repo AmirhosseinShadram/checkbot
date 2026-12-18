@@ -2,6 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dailyReceipts, tomanAmount } from '../public/daily-receipts.js';
 
+const day = '2026-12-18';
+const filter = (field, query, exact = false) => ({ field, query, exact });
+const single = (entries, field, query, date = day, exact = false) =>
+  dailyReceipts(entries, [filter(field, query, exact)], date);
+
 test('daily total counts only receipts registered on the Tehran date, regardless of transfer date', () => {
   const transfer = (id, created, receipts, sender = 'علی') => ({
     id, created, receipts, sender, description: 'حساب یک', recipient: 'رضا', amount: '999999999999999999',
@@ -18,16 +23,16 @@ test('daily total counts only receipts registered on the Tehran date, regardless
   const noReceipts = transfer(12, '2026-12-18T12:00:00.000Z', []);
   const otherParty = transfer(13, '2026-12-18T13:00:00.000Z', [later], 'حسن');
   const data = [today, noReceipts, otherParty, old];
-  const result = dailyReceipts(data, 'sender', 'علی', '2026-12-18');
+  const [result] = single(data, 'sender', 'علی');
   assert.equal(result.total, 7000000005500000001n);
   assert.equal(result.count, 3);
   assert.deepEqual(result.rows.map(row => row.transfer.id), [10, 10, 11]);
   assert.deepEqual(result.rows.map(row => row.receipt.id), [2, 3, 4]);
-  assert.equal(dailyReceipts(data, 'description', 'حساب', '2026-12-18').count, 4);
-  assert.equal(dailyReceipts(data, 'recipient', 'رضا', '2026-12-18').count, 4);
-  assert.deepEqual(dailyReceipts(data, 'sender', 'نام ناموجود', '2026-12-18'), { rows: [], total: 0n, count: 0 });
-  assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-17').total, 1000000000n);
-  assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-19').total, 8000000000n);
+  assert.equal(single(data, 'description', 'حساب')[0].count, 4);
+  assert.equal(single(data, 'recipient', 'رضا')[0].count, 4);
+  assert.deepEqual(single(data, 'sender', 'نام ناموجود'), []);
+  assert.equal(single(data, 'sender', 'علی', '2026-12-17')[0].total, 1000000000n);
+  assert.equal(single(data, 'sender', 'علی', '2026-12-19')[0].total, 8000000000n);
 });
 
 test('a contact selected from the list matches the exact normalized name, while manual typing remains partial', () => {
@@ -36,17 +41,21 @@ test('a contact selected from the list matches the exact normalized name, while 
     { id: 1, created, sender: 'علي كريمي', receipts: [{ id: 1, created, amount: '1000000000' }] },
     { id: 2, created, sender: 'علی کریمی پور', receipts: [{ id: 2, created, amount: '2000000000' }] },
   ];
-  assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18').total, 3000000000n);
-  assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18', { exact: true }).total, 1000000000n);
+  const groups = single(entries, 'sender', 'علی کریمی');
+  assert.equal(groups.length, 2);
+  assert.deepEqual(groups.map(group => [group.names.sender, group.total]), [
+    ['علي كريمي', 1000000000n], ['علی کریمی پور', 2000000000n],
+  ]);
+  assert.equal(single(entries, 'sender', 'علی کریمی', day, true)[0].total, 1000000000n);
 });
 
 
 test('receipts are sorted individually across different transfers with stable id tie breaks', () => {
   const receipt = (id, hour) => ({ id, created: '2026-12-18T' + hour + ':00:00.000Z', amount: '1000000000' });
-  const result = dailyReceipts([
+  const [result] = single([
     { id: 1, sender: 'علی', receipts: [receipt(12, '12'), receipt(10, '09')] },
     { id: 2, sender: 'علی', receipts: [receipt(11, '10'), receipt(13, '12')] },
-  ], 'sender', 'علی', '2026-12-18');
+  ], 'sender', 'علی');
   assert.deepEqual(result.rows.map(row => row.receipt.id), [10, 11, 12, 13]);
   assert.deepEqual(result.rows.map(row => row.transfer.id), [1, 2, 1, 2]);
   assert.equal(result.total, 4000000000n);
@@ -59,4 +68,51 @@ test('full toman display and clipboard value preserve exact large and fractional
   assert.equal(tomanAmount(3000000001n), '۳٬۰۰۰٬۰۰۰٫۰۰۱');
   assert.equal(tomanAmount(-1001n, { localized: false }), '-1.001');
   assert.equal(tomanAmount(0n), '۰');
+});
+
+
+test('combined sender and recipient filters select the correct direction and split similar full names', () => {
+  const created = '2026-12-18T10:00:00.000Z';
+  const entries = [
+    ['رضا', 'علی', 'حساب الف', '1000000000'],
+    ['رضا', 'علی', 'حساب ب', '2000000000'],
+    ['رضا', 'علی پور', 'حساب الف', '3000000000'],
+    ['رضا پور', 'علی', 'حساب الف', '4000000000'],
+    ['علی', 'رضا', 'حساب الف', '5000000000'],
+    ['رضا', 'حسن', 'حساب الف', '6000000000'],
+    ['حسن', 'علی', 'حساب الف', '7000000000'],
+  ].map(([sender, recipient, description, amount], id) => ({
+    id, sender, recipient, description, receipts: [{ id, created, amount }],
+  }));
+  const partial = dailyReceipts(entries, [filter('sender', 'رضا'), filter('recipient', 'علی')], day);
+  assert.equal(partial.length, 3);
+  assert.deepEqual(partial.map(g => [g.names.sender, g.names.recipient, g.total]), [
+    ['رضا', 'علی', 3000000000n],
+    ['رضا', 'علی پور', 3000000000n],
+    ['رضا پور', 'علی', 4000000000n],
+  ]);
+  const exact = [filter('sender', 'رضا', true), filter('recipient', 'علی', true)];
+  const groups = dailyReceipts(entries, exact, day);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].total, 3000000000n);
+  assert.equal(groups[0].count, 2);
+  assert.deepEqual(groups[0].rows.map(row => row.transfer.id), [0, 1]);
+  const accounts = dailyReceipts(entries, [...exact, filter('description', 'حساب')], day);
+  assert.deepEqual(accounts.map(group => [group.names.description, group.total]), [
+    ['حساب الف', 1000000000n], ['حساب ب', 2000000000n],
+  ]);
+  assert.equal(dailyReceipts(entries, [...exact, filter('description', 'حساب ب', true)], day)[0].total, 2000000000n);
+  assert.deepEqual(dailyReceipts(entries, [...exact, filter('description', 'حساب ج', true)], day), []);
+  assert.deepEqual(dailyReceipts(entries, [], day), []);
+});
+
+test('equivalent normalized names are not split, while different full names remain independent', () => {
+  const created = '2026-12-18T10:00:00.000Z';
+  const entries = ['علي كريمي', 'علی  کریمی', 'علی کریمی پور'].map((sender, id) => ({
+    id, sender, receipts: [{ id, created, amount: '1000000000' }],
+  }));
+  const groups = single(entries, 'sender', 'علی');
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].count, 2);
+  assert.equal(groups[0].total, 2000000000n);
 });

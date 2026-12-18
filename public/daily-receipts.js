@@ -4,20 +4,36 @@ const dayKey = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 
 const number = new Intl.NumberFormat('fa-IR');
 const byRegistration = (first, second) => first.created.localeCompare(second.created) || first.id - second.id;
 
-export function dailyReceipts(transfers, field, query, day, { exact = false } = {}) {
-  const rows = [];
-  let total = 0n;
+const normalizedName = name => contactKey(normalizeDigits(name ?? ''));
+
+// All filled fields constrain the same transfer. Group by the full names of
+// those fields, never by the typed fragments, so similar names stay separate.
+export function dailyReceipts(transfers, filters, day) {
+  if (!filters.length) return [];
+  const groups = new Map();
   for (const transfer of transfers) {
-    const name = contactKey(normalizeDigits(transfer[field]));
-    if (exact ? name !== query : !name.includes(query)) continue;
-    for (const receipt of transfer.receipts) {
-      if (dayKey.format(new Date(receipt.created)) !== day) continue;
-      rows.push({ transfer, receipt });
-      total += BigInt(receipt.amount);
+    const names = Object.fromEntries(filters.map(({ field }) => [field, transfer[field] ?? '']));
+    const keys = filters.map(({ field }) => normalizedName(names[field]));
+    if (!filters.every(({ query, exact }, index) => exact ? keys[index] === query : keys[index].includes(query))) continue;
+    const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === day);
+    if (!receipts.length) continue;
+    const key = JSON.stringify(keys);
+    let group = groups.get(key);
+    if (!group) {
+      group = { names, rows: [], total: 0n, count: 0 };
+      groups.set(key, group);
+    }
+    for (const receipt of receipts) {
+      group.rows.push({ transfer, receipt });
+      group.total += BigInt(receipt.amount);
+      group.count++;
     }
   }
-  rows.sort((first, second) => byRegistration(first.receipt, second.receipt));
-  return { rows, total, count: rows.length };
+  for (const group of groups.values()) {
+    group.rows.sort((first, second) => byRegistration(first.receipt, second.receipt));
+  }
+  return [...groups.values()].sort((first, second) =>
+    filters.reduce((order, { field }) => order || first.names[field].localeCompare(second.names[field], 'fa-IR'), 0));
 }
 
 // Amounts are stored in thousandths of a toman. Do not convert through Number.

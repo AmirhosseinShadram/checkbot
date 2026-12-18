@@ -56,7 +56,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(dailyPage.status, 200);
     const dailyHtml = await dailyPage.text();
     for (const field of ['description', 'sender', 'recipient']) {
-      assert.ok(dailyHtml.includes('aria-controls="daily-' + field + '-suggestions" data-daily-result="daily-result-' + field + '"'));
+      assert.ok(dailyHtml.includes('aria-controls="daily-' + field + '-suggestions"'));
       assert.ok(dailyHtml.includes('data-pick-contact="' + field + '"'));
       assert.ok(dailyHtml.includes('id="daily-' + field + '-suggestions"'));
     }

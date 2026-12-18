@@ -771,7 +771,8 @@ a.menu-row::after {
 .daily-copy.outline { min-height: 40px; padding: 5px 12px; color: var(--highlight-text); font-size: .8125rem; }
 .daily-list-heading { display: flex; justify-content: space-between; gap: 8px; padding-inline: 3px 19px; margin-bottom: 6px; color: var(--muted); font-size: .75rem; }
 .daily-results { display: grid; gap: 12px; }
-.daily-results:has(.daily-role) { margin-top: 16px; }
+.daily-results:not(:empty) { margin-top: 16px; }
+.daily-result-account { flex-basis: 100%; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
 .daily-transfer {
   flex: none;
   min-width: min(255px, 100%);
@@ -787,7 +788,7 @@ a.menu-row::after {
 .daily-receipt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; overflow-wrap: anywhere; }
 .daily-receipt-info { display: grid; flex: 1 1 90px; min-width: 0; gap: 3px; }
 .daily-receipt-info strong { font-size: .875rem; }
-.daily-receipt-info time { color: var(--muted); font-size: .75rem; }
+.daily-receipt-info time, .daily-receipt-account { color: var(--muted); font-size: .75rem; }
 .daily-receipt-amount { min-width: 0; flex: 0 1 auto; margin-inline-start: auto; font-size: .9375rem; font-weight: 700; color: var(--amount); }
 .daily-receipt-arrow { color: var(--muted); font-size: 1.25rem; line-height: 1; }
 .reports-page { width: min(760px, calc(100% - 2 * var(--page-gutter))); }

@@ -281,7 +281,7 @@ function showLogin() {
   selected = null;
   $('#transfers').replaceChildren();
   $('#followups-list').replaceChildren();
-  for (const result of $('#daily-results').children) result.replaceChildren();
+  $('#daily-results').replaceChildren();
   $('#report-days').replaceChildren();
   $('#report-day-results').replaceChildren();
   $('#report-day-date').replaceChildren();
@@ -953,7 +953,7 @@ async function copyDailyTotal(total) {
   notify('مبلغ به تومان کپی شد.');
 }
 
-function dailyReceiptRow({ transfer, receipt }, field, exact) {
+function dailyReceiptRow({ transfer, receipt }, names) {
   const link = node('a', undefined, 'daily-transfer daily-receipt-row');
   link.href = '/?transfer=' + transfer.id;
   link.dataset.resultTransfer = transfer.id;
@@ -964,10 +964,13 @@ function dailyReceiptRow({ transfer, receipt }, field, exact) {
     transfer.system_registered && 'ثبت‌شده در سیستم'].filter(Boolean).join(' — ');
 
   const info = node('div', undefined, 'daily-receipt-info');
-  const parties = field === 'sender' && exact ? 'به ' + transfer.recipient
-    : field === 'recipient' && exact ? 'از ' + transfer.sender
+  const parties = names.sender && !names.recipient ? 'به ' + transfer.recipient
+    : names.recipient && !names.sender ? 'از ' + transfer.sender
     : transfer.sender + ' به ' + transfer.recipient;
   info.append(node('strong', parties));
+  if (!names.description && transfer.description?.trim()) {
+    info.append(node('span', transfer.description, 'daily-receipt-account'));
+  }
   const clock = node('time', 'ساعت ' + time.format(new Date(receipt.created)));
   clock.dateTime = receipt.created;
   info.append(clock);
@@ -979,21 +982,23 @@ function dailyReceiptRow({ transfer, receipt }, field, exact) {
   return link;
 }
 
-function dailyRole(field, query, term, exact = false) {
-  const { rows, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay, { exact });
-  const section = node('section', undefined, 'daily-role');
-  section.dataset.dailyRole = field;
-  const heading = node('h2', term);
-  heading.id = 'daily-role-' + field;
+function dailyRole({ names, rows, total, count }, index) {
+  const title = names.sender && names.recipient ? names.sender + ' به ' + names.recipient
+    : names.sender || names.recipient || names.description;
+  const role = names.sender && names.recipient ? 'بستانکار به بدهکار'
+    : names.sender ? dailyFields.sender : names.recipient ? dailyFields.recipient : dailyFields.description;
+  const section = node('section', undefined, 'daily-role daily-result');
+  const heading = node('h2', title);
+  heading.id = 'daily-role-' + index;
   heading.dir = 'auto';
   section.setAttribute('aria-labelledby', heading.id);
   const header = node('header', undefined, 'daily-result-heading');
-  header.append(heading, node('span', dailyFields[field], 'daily-result-term'));
-  section.append(header);
-  if (!count) {
-    section.append(node('p', 'برای امروز فیشی پیدا نشد.', 'contact-empty'));
-    return section;
+  header.append(heading, node('span', role, 'daily-result-term'));
+  if (names.description && (names.sender || names.recipient)) {
+    const account = node('div', 'اسم حساب: ' + names.description, 'daily-result-account');
+    header.append(account);
   }
+  section.append(header);
 
   const summary = node('div', undefined, 'daily-summary');
   summary.append(node('span', 'جمع فیش‌های امروز', 'daily-summary-label'));
@@ -1009,7 +1014,7 @@ function dailyRole(field, query, term, exact = false) {
   const listHeader = node('div', undefined, 'daily-list-heading');
   listHeader.append(node('span', 'فیش‌های امروز'), node('span', 'مبلغ (تومان)'));
   const list = node('div', undefined, 'daily-group');
-  for (const row of rows) list.append(dailyReceiptRow(row, field, exact));
+  for (const row of rows) list.append(dailyReceiptRow(row, names));
   section.append(listHeader, list);
   return section;
 }
@@ -1017,19 +1022,29 @@ function dailyRole(field, query, term, exact = false) {
 const dailySearchForm = $('#daily-search-form');
 const dailySearchFields = [...dailySearchForm.querySelectorAll('input[type="search"]')];
 
-function renderDailyField(input) {
-  const output = document.getElementById(input.dataset.dailyResult);
-  const term = input.value.trim();
-  const query = contactKey(normalizeDigits(term));
-  const exact = Boolean(term && input.dataset.selectedContact === input.value);
-  if (query) output.replaceChildren(dailyRole(input.name, query, term, exact));
-  else output.replaceChildren();
+function renderDailyResults() {
+  const output = $('#daily-results');
+  const filters = dailySearchFields.map(input => ({
+    field: input.name,
+    query: contactKey(normalizeDigits(input.value)),
+    exact: Boolean(input.dataset.selectedContact === input.value),
+  })).filter(filter => filter.query);
+  if (!filters.length) {
+    output.replaceChildren();
+    return;
+  }
+  const groups = dailyReceipts(dailyTransfers, filters, shownDay);
+  if (!groups.length) {
+    output.replaceChildren(node('p', 'برای امروز فیشی مطابق جست‌وجو پیدا نشد.', 'contact-empty daily-result'));
+    return;
+  }
+  output.replaceChildren(...groups.map(dailyRole));
 }
 
 function renderDaily(now = new Date()) {
   shownDay = dayKey.format(now);
   $('#daily-date').replaceChildren(pairedDates(now, dayLabel));
-  for (const input of dailySearchFields) renderDailyField(input);
+  renderDailyResults();
 }
 
 async function loadDaily(signal) {
@@ -1900,7 +1915,7 @@ for (const input of dailySearchFields) {
   input.addEventListener('input', () => {
     const now = new Date();
     if (dayKey.format(now) !== shownDay) renderDaily(now);
-    else renderDailyField(input);
+    else renderDailyResults();
   });
 }
 dailySearchForm.addEventListener('submit', event => event.preventDefault());
