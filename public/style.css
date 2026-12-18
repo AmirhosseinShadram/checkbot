@@ -39,6 +39,9 @@
   --excess-bg: #1d3831;
   --excess-line: #356053;
   --danger-text: #ffaba4;
+  --followup-tint: #e3939720;
+  --followup-line: #b66f7980;
+  --followup-text: #f0bcc1;
   --shadow: #0b141f4d;
   --nav-width: 218px;
   --bottom-nav: calc(0px + env(safe-area-inset-bottom, 0px));
@@ -71,6 +74,9 @@
   --excess-bg: #e1f3e9;
   --excess-line: #94c2a8;
   --danger-text: #a02b26;
+  --followup-tint: #bd4b6210;
+  --followup-line: #aa59636b;
+  --followup-text: #873e4b;
   --shadow: #243a4c29;
 }
 * { box-sizing: border-box; }
@@ -224,6 +230,16 @@ input::placeholder { color: var(--muted); }
 }
 .followup-entry > .daily-transfer { min-width: 0; width: 100%; }
 .followup-entry .transfer-message { padding: 8px 10px; }
+.followup-open-label {
+  display: block;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--accent);
+  text-align: start;
+  font-size: .8125rem;
+  font-weight: 700;
+}
+.followup-open-label::after { content: ' ‹'; }
 .followup-entry .balance-badge { justify-self: start; }
 .followup-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .followup-entry strong { font-size: .8125rem; }
@@ -889,6 +905,18 @@ a.menu-row::after {
 .report-count { margin-inline-start: auto; padding: 2px 8px; border-radius: 999px; background: var(--inset); color: var(--accent); font-size: 0.75rem; white-space: nowrap; }
 .report-day-results { display: grid; gap: 8px; padding: 8px; }
 .report-transfer { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+:is(.row, .original-message, .report-transfer, .daily-transfer, .followup-entry).is-followup-pending {
+  border-color: var(--followup-line);
+  background-image: linear-gradient(140deg, var(--followup-tint), transparent 85%);
+}
+:is(.report-transfer, .followup-entry).is-followup-pending > .daily-transfer:not(:hover) {
+  background-color: transparent;
+}
+.balance-badge.followup-pending-tag {
+  color: var(--followup-text);
+  background: var(--followup-tint);
+  border-color: var(--followup-line);
+}
 .report-transfer:focus-within { border-color: var(--highlight-line); }
 .report-transfer .report-transfer-link { display: block; min-width: 0; border: 0; border-radius: 12px 12px 0 0; }
 .report-transfer-link .transfer-message { gap: 5px 10px; text-align: start; }

@@ -29,6 +29,8 @@ time,bdi{font-variant-numeric:tabular-nums}
 .day h2{display:inline;font-size:.95rem}
 .day > summary:hover,.receipts > summary:hover{color:#14526a}
 .transfer-card{margin-bottom:14px;border:1px solid #ccdbe3;border-radius:16px;background:#fff;overflow-wrap:anywhere;box-shadow:0 4px 14px #213f4f0d}
+.transfer-card.is-followup-pending{border-color:#d4a3aa;background:linear-gradient(140deg,#f9e9eb,#fff 85%)}
+.followup-status{margin-bottom:6px;color:#873e4b;font-size:.85rem;font-weight:700}
 .transfer-body,.receipts{padding:14px clamp(12px,3vw,21px)}
 .transfer-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(7.5rem,auto);align-items:start;gap:10px 16px}
 .transfer-amount{display:grid;justify-items:start;gap:2px;padding:5px 10px;background:#fbf0d9;border:1px solid #efdeba;border-radius:9px;color:#694716;font-size:.82rem}
@@ -296,6 +298,10 @@ export function createBackup({
   function exportCard({ transfer, matchedReceipts }) {
     const card = node('article', undefined, 'transfer-card');
     const body = node('div', undefined, 'transfer-body');
+    if (transfer.followup_pending) {
+      card.classList.add('is-followup-pending');
+      body.append(node('p', 'پیگیری بلاتکلیف', 'followup-status'));
+    }
     const heading = node('header', undefined, 'transfer-heading');
     const parties = node('dl', undefined, 'parties');
     parties.append(field('طرف اول', transfer.sender), field('طرف دوم', transfer.recipient));

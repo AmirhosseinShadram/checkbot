@@ -753,6 +753,7 @@ function transferProgress(transfer) {
 function transferItem(card, transfer) {
   const item = node('div', undefined, 'transfer-item');
   item.dataset.balanceTransfer = transfer.id;
+  card.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
   item.append(card);
   renderTransferBalance(item, transfer);
   return item;
@@ -795,12 +796,14 @@ function reportTransfer(transfer, details) {
 
 function followupCard(entry) {
   const { id, transfer, note, result } = entry;
+  const pending = Boolean(transfer.followup_pending);
   const card = node('article', undefined, 'followup-entry');
   card.dataset.followup = id;
-  card.append(node('span', result === null ? 'بلاتکلیف' : 'انجام شد',
-    'balance-badge ' + (result === null ? 'balance-remaining' : 'balance-excess')));
+  card.classList.toggle('is-followup-pending', pending);
+  card.append(node('span', pending ? 'بلاتکلیف' : 'انجام شد',
+    'balance-badge ' + (pending ? 'followup-pending-tag' : 'balance-excess')));
   const link = reportTransferLink(transfer);
-  link.title = 'دیدن حواله و فیش‌ها';
+  link.append(node('span', 'باز کردن حواله و ثبت فیش', 'followup-open-label'));
   card.append(link);
   if (note) {
     const text = node('p', note);
@@ -810,18 +813,34 @@ function followupCard(entry) {
   if (result !== null) {
     const text = node('p', result);
     text.dir = 'auto';
-    card.append(node('strong', 'نتیجهٔ پیگیری'), text);
+    card.append(node('strong', pending ? 'نتیجهٔ پیگیری قبلی' : 'نتیجهٔ پیگیری'), text);
   }
   const controls = node('div', undefined, 'settings-actions');
   for (const [mode, label] of [
     ['note', note ? 'ویرایش توضیح' : 'افزودن توضیح'],
-    ['result', result === null ? 'ثبت نتیجه و انجام' : 'ویرایش نتیجه'],
+    ['result', pending ? 'ثبت نتیجه و انجام' : 'ویرایش نتیجه'],
     ['remove', 'برداشتن از پیگیری'],
   ]) {
     const button = node('button', label, 'outline');
     button.type = 'button';
     button.addEventListener('click', () => openFollowup(mode, entry));
     controls.append(button);
+  }
+  if (!pending) {
+    const reopen = node('button', 'بازگشت به بلاتکلیف', 'outline');
+    reopen.type = 'button';
+    reopen.addEventListener('click', async () => {
+      reopen.disabled = true;
+      try {
+        await api('follow-ups/' + id, { reopen: true }, 'PATCH');
+        if (workspacePath === '/follow-ups') await refreshFollowup(id);
+      } catch (issue) {
+        notify(issue.message);
+      } finally {
+        reopen.disabled = false;
+      }
+    });
+    controls.prepend(reopen);
   }
   card.append(controls);
   return card;
@@ -834,9 +853,17 @@ async function loadFollowups(signal) {
   $('#followups-empty').hidden = entries.length !== 0;
 }
 
+async function refreshFollowup(id) {
+  await loadFollowups();
+  if (workspacePath !== '/follow-ups') return;
+  const card = $(`[data-followup="${id}"]`) ?? $('.followup-entry');
+  (card?.querySelector('a') ?? $('#followups')).focus({ preventScroll: true });
+}
+
 function reportTransferWithReceipts(transfer, receiptsOpen) {
   const result = node('article', undefined, 'report-transfer');
   result.dataset.balanceTransfer = transfer.id;
+  result.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
   const transferLink = reportTransferLink(transfer);
   transferLink.classList.add('report-transfer-link');
   result.append(transferLink, reactionBar(transfer));
@@ -1669,10 +1696,11 @@ const clearFollowupNote = $('#followup-clear-note');
 let followupEditor;
 
 function openFollowup(mode, entry) {
+  const pending = Boolean(entry.transfer?.followup_pending);
   const [title, label, submit] = {
     add: ['افزودن به نیاز به پیگیری', 'دلیل پیگیری', 'افزودن به پیگیری'],
     note: ['توضیح پیگیری', 'توضیح پیگیری', 'ذخیرهٔ توضیح'],
-    result: ['نتیجهٔ پیگیری', 'نتیجهٔ پیگیری', entry.result === null ? 'ثبت نتیجه و انجام' : 'ذخیرهٔ نتیجه'],
+    result: ['نتیجهٔ پیگیری', 'نتیجهٔ پیگیری', pending ? 'ثبت نتیجه و انجام' : 'ذخیرهٔ نتیجه'],
     remove: ['برداشتن از پیگیری', '', 'برداشتن از پیگیری'],
   }[mode];
   followupEditor = { mode, entry };
@@ -1682,7 +1710,7 @@ function openFollowup(mode, entry) {
   $('#followup-text-field').hidden = removing;
   $('#followup-remove-message').hidden = !removing;
   followupText.required = mode === 'add' || mode === 'result';
-  followupText.value = (mode === 'note' ? entry.note : mode === 'result' ? entry.result : '') ?? '';
+  followupText.value = (mode === 'note' ? entry.note : mode === 'result' && !pending ? entry.result : '') ?? '';
   clearFollowupNote.hidden = mode !== 'note' || !entry.note;
   followupSubmit.textContent = submit;
   followupSubmit.className = removing ? 'danger' : 'primary';
@@ -1707,9 +1735,7 @@ bindForm(followupForm, async ({ text }) => {
     if (workspacePath === '/') await navigateWorkspace(new URL('/follow-ups', location.href), 'push');
     if (result.existing) notify('این حواله از قبل در فهرست پیگیری است.');
   } else if (workspacePath === '/follow-ups') {
-    await loadFollowups();
-    const card = $(`[data-followup="${result.id}"]`) ?? $('.followup-entry');
-    (card?.querySelector('a') ?? $('#followups')).focus({ preventScroll: true });
+    await refreshFollowup(result.id);
   }
 });
 $('#add-followup').addEventListener('click', () => {

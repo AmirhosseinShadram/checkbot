@@ -69,6 +69,9 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/follow-ups/' + followup.id, {
       cookie: admin, method: 'PATCH', data: { result: 'تأیید دریافت شد' },
     });
+    await request('/api/follow-ups/' + followup.id, {
+      cookie: admin, method: 'PATCH', data: { reopen: true },
+    });
     await request('/api/contacts', { cookie: admin, data: { name: 'مخاطب اصلی', accountingCode: '0370' }, status: 201 });
     await request('/api/chat/messages', {
       cookie: admin, data: { clientId: '00000000-0000-4000-8000-000000000001', message: 'پیام اصلی' }, status: 201,
@@ -117,6 +120,10 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
+    assert.equal(snapshot.tables.transfer_followups[0].pending, 1);
+    const oldFollowupSnapshot = structuredClone(snapshot);
+    delete oldFollowupSnapshot.tables.transfer_followups[0].pending;
+    const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
     const legacyFile = await encodeFullBackup(legacy, filePassword);
@@ -158,8 +165,14 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const entries = await (await request('/api/follow-ups', { cookie: signedIn })).json();
     assert.equal(entries[0].note, 'گرفتن تأیید');
     assert.equal(entries[0].result, 'تأیید دریافت شد');
+    assert.equal(entries[0].transfer.followup_pending, 1);
     const signedInRoot = await login('superadmin', superPassword);
-    await restore(legacyFile, { cookie: signedInRoot });
+    await restore(oldFollowupFile, { cookie: signedInRoot });
+    const oldFollowupAdmin = await login('admin', adminPassword);
+    const oldFollowups = await (await request('/api/follow-ups', { cookie: oldFollowupAdmin })).json();
+    assert.equal(oldFollowups[0].transfer.followup_pending, 0);
+    const legacyRoot = await login('superadmin', superPassword);
+    await restore(legacyFile, { cookie: legacyRoot });
     const legacyAdmin = await login('admin', adminPassword);
     assert.deepEqual(await (await request('/api/follow-ups', { cookie: legacyAdmin })).json(), []);
   } finally {

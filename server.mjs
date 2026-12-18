@@ -94,9 +94,17 @@ try {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       transfer_id INTEGER NOT NULL UNIQUE REFERENCES transfers(id),
       note TEXT NOT NULL CHECK(length(note) <= 500),
-      result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500)
+      result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500),
+      pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL))
     );
   `);
+  if (!all('PRAGMA table_info(transfer_followups)').some(column => column.name === 'pending')) {
+    db.exec(`
+      ALTER TABLE transfer_followups ADD COLUMN pending INTEGER NOT NULL DEFAULT 1
+        CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL));
+      UPDATE transfer_followups SET pending = 0 WHERE result IS NOT NULL;
+    `);
+  }
   if (!all('PRAGMA table_info(contacts)').some(column => column.name === 'accounting_code')) {
     db.exec("ALTER TABLE contacts ADD COLUMN accounting_code TEXT NOT NULL DEFAULT ''");
   }
@@ -503,7 +511,9 @@ function transferRows(user, onlyFollowed = false) {
     reactions.get(message_id).push(emoji);
   }
   const transfers = all(`
-    SELECT t.*, COALESCE(t.imported_author, u.name) AS author FROM transfers t JOIN users u ON t.user_id = u.id
+    SELECT t.*, COALESCE(t.imported_author, u.name) AS author, COALESCE(f.pending, 0) AS followup_pending
+    FROM transfers t JOIN users u ON t.user_id = u.id
+    LEFT JOIN transfer_followups f ON f.transfer_id = t.id
     WHERE t.shop_id = ? AND t.deleted_at IS NULL ${followed} ORDER BY t.id DESC
   `, user.shop_id);
   const byId = new Map(transfers.map(transfer => {
@@ -559,8 +569,13 @@ function mutateFollowup(shop, id, method, data) {
       run('DELETE FROM transfer_followups WHERE id = ?', id);
     } else {
       const note = data.note === undefined ? entry.note : followupNote(data.note, false);
-      const result = data.result === undefined ? entry.result : followupNote(data.result, true);
-      run('UPDATE transfer_followups SET note = ?, result = ? WHERE id = ?', note, result, id);
+      if (data.reopen !== undefined && (data.reopen !== true || data.result !== undefined)) {
+        fail(400, 'وضعیت پیگیری نامعتبر است.');
+      }
+      const completing = data.result !== undefined;
+      const result = completing ? followupNote(data.result, true) : entry.result;
+      const pending = data.reopen ? 1 : completing ? 0 : entry.pending;
+      run('UPDATE transfer_followups SET note = ?, result = ?, pending = ? WHERE id = ?', note, result, pending, id);
     }
     return { id };
   });
