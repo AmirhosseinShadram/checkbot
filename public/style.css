@@ -198,7 +198,7 @@ input::placeholder { color: var(--muted); }
   direction: rtl;
 }
 .followup-launch { bottom: calc(var(--bottom-nav) + 158px); }
-.ledger-filter > summary, .followup-launch {
+.ledger-filter > summary, .followup-launch.outline {
   display: grid;
   place-items: center;
   width: 54px;
@@ -640,6 +640,7 @@ dialog h2 { font-size: 1rem; }
 .settings h1 { font-size: 1.375rem; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-actions .outline { text-decoration: none; }
+.menu-appearance { margin-bottom: 10px; }
 .system-backup-actions { display: grid; gap: 12px; }
 .system-backup-actions form { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bubble); }
 .system-backup-actions h2 { font-size: 1rem; }

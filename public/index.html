@@ -57,10 +57,9 @@
         </a></li>
         <li><a href="/settings">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="m10 3-.6 2.2-2 .9-2-.8-2 3.4 1.6 1.5v2.4l-1.6 1.6 2 3.4 2.1-.6 2 .9.6 2.1h4l.6-2.1 2-.9 2.1.6 2-3.4-1.6-1.6v-2.4l1.6-1.5-2-3.4-2 .8-2-.9L14 3z"/>
-            <circle cx="12" cy="11.5" r="2.6"/>
+            <path d="M4.5 6.5h15m-15 5.5h15m-15 5.5h15"/>
           </svg>
-          <span>تنظیمات</span>
+          <span>منو</span>
         </a></li>
       </ul>
     </nav>
@@ -130,7 +129,7 @@
       <div id="followups-list" class="followups-list"></div>
     </main>
     <main id="contacts" class="settings" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
       <header><h1>مخاطبین</h1><button id="new-contact" class="primary" type="button">＋ افزودن مخاطب</button></header>
       <input id="contact-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجوی مخاطبین">
       <div id="contact-list" class="contact-list"></div>
@@ -155,7 +154,7 @@
         <h1>مدیریت مغازه‌ها</h1>
         <div class="settings-actions">
           <button id="new-shop" class="primary" type="button">افزودن مغازه و ادمین</button>
-          <a class="outline" href="/settings">تنظیمات</a>
+          <a class="outline" href="/settings">منو</a>
           <button id="shop-logout" class="outline" type="button">خروج از حساب</button>
         </div>
       </header>
@@ -163,7 +162,7 @@
       <p id="shops-empty" class="user-empty" role="status" hidden>هنوز مغازه‌ای ثبت نشده است.</p>
     </main>
     <main id="users" class="settings user-management" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
       <header class="users-header">
         <h1>مدیریت کاربران</h1>
         <button id="new-user" class="primary" type="button" hidden><span aria-hidden="true">＋</span> افزودن حسابدار</button>
@@ -176,18 +175,10 @@
       </div>
     </main>
     <main id="settings" class="settings" hidden>
-      <header><h1>تنظیمات</h1><span id="settings-shop-name" class="person-role" hidden></span></header>
-      <fieldset class="appearance">
-        <legend>ظاهر برنامه</legend>
-        <label><span aria-hidden="true">☀</span> روز<input type="radio" name="appearance" value="day"></label>
-        <label><span aria-hidden="true">☾</span> شب<input type="radio" name="appearance" value="night" checked></label>
-      </fieldset>
-      <fieldset class="appearance text-size">
-        <legend>اندازهٔ فونت</legend>
-        <label>کوچک<input type="radio" name="text-size" value="small"></label>
-        <label>متوسط<input type="radio" name="text-size" value="medium" checked></label>
-        <label>بزرگ<input type="radio" name="text-size" value="large"></label>
-      </fieldset>
+      <header><h1>منو</h1><span id="settings-shop-name" class="person-role" hidden></span></header>
+      <div class="settings-actions menu-appearance">
+        <a class="outline" href="/settings/appearance">تنظیمات</a>
+      </div>
       <div id="shop-settings-actions" class="settings-actions">
         <a class="outline" href="/contacts">مخاطبین</a>
         <a id="manage-users" class="outline" href="/users" hidden>مدیریت کاربران</a>
@@ -200,8 +191,23 @@
         <a class="outline" href="/shops">مدیریت مغازه‌ها</a>
       </div>
     </main>
+    <main id="appearance-settings" class="settings" hidden>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
+      <header><h1>تنظیمات</h1></header>
+      <fieldset class="appearance">
+        <legend>تم برنامه</legend>
+        <label><span aria-hidden="true">☀</span> روز<input type="radio" name="appearance" value="day"></label>
+        <label><span aria-hidden="true">☾</span> شب<input type="radio" name="appearance" value="night" checked></label>
+      </fieldset>
+      <fieldset class="appearance text-size">
+        <legend>اندازهٔ فونت</legend>
+        <label>کوچک<input type="radio" name="text-size" value="small"></label>
+        <label>متوسط<input type="radio" name="text-size" value="medium" checked></label>
+        <label>بزرگ<input type="radio" name="text-size" value="large"></label>
+      </fieldset>
+    </main>
     <main id="system-backup" class="settings" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> تنظیمات</a>
+      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
       <header><h1 id="system-backup-title">بک‌آپ کامل</h1></header>
       <div class="system-backup-actions">
         <form id="system-backup-export-form">
@@ -310,7 +316,7 @@
     </main>
     <main id="app-order" class="app-order" hidden>
       <header class="order-header">
-        <a class="order-back" href="/settings" aria-label="بازگشت به تنظیمات">→</a>
+        <a class="order-back" href="/settings" aria-label="بازگشت به منو">→</a>
         <h1>سفارش اپ اختصاصی</h1>
         <span class="order-headset" aria-hidden="true"></span>
       </header>

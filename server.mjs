@@ -119,7 +119,7 @@ const lifetime = 8 * 60 * 60;
 const secure = process.env.CHECKBOT_SECURE_COOKIE === '1' ? '; Secure' : '';
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup', '/follow-ups']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/chat', '/backup', '/follow-ups']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],

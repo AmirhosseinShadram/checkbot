@@ -51,12 +51,13 @@ const routes = new Map([
   ['/section-5', 'reports'],
   ['/follow-ups', 'followups'],
   ['/settings', 'settings'],
+  ['/settings/appearance', 'appearance-settings'],
   ['/settings/system-backup', 'system-backup'],
   ['/users', 'users'],
   ['/contacts', 'contacts'],
   ['/settings/app-order', 'app-order'],
 ]);
-const superadminPages = new Set(['/shops', '/settings', '/settings/system-backup']);
+const superadminPages = new Set(['/shops', '/settings', '/settings/appearance', '/settings/system-backup']);
 
 function canOpenWorkspacePage(path) {
   if (workspaceUser?.role === 'superadmin') return superadminPages.has(path);
@@ -341,8 +342,8 @@ function showWorkspacePage(url, mode) {
   closeTransferActions();
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-  const settingsPage = ['/users', '/contacts', '/settings/app-order', '/settings/system-backup'].includes(path);
-  const activePath = settingsPage ? '/settings' : path === '/follow-ups' ? '/' : path;
+  const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup'].includes(path);
+  const activePath = menuPage ? '/settings' : path === '/follow-ups' ? '/' : path;
   for (const link of workspace.querySelectorAll('.nav-links a')) {
     if (link.pathname === activePath) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
