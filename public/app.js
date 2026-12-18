@@ -300,6 +300,8 @@ async function showWorkspace(user) {
   $('.workspace-nav').hidden = superadmin;
   $('#shop-settings-actions').hidden = superadmin;
   $('#superadmin-settings-actions').hidden = !superadmin;
+  $('#menu-app-order').hidden = superadmin;
+  $('#logout').hidden = superadmin;
   $('#login').hidden = true;
   if (superadmin) {
     chat.stop();

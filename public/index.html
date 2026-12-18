@@ -174,22 +174,54 @@
         <p id="users-empty" class="user-empty" role="status" hidden></p>
       </div>
     </main>
-    <main id="settings" class="settings" hidden>
-      <header><h1>منو</h1><span id="settings-shop-name" class="person-role" hidden></span></header>
-      <div class="settings-actions menu-appearance">
-        <a class="outline" href="/settings/appearance">تنظیمات</a>
+    <main id="settings" class="menu-page" aria-labelledby="menu-title" hidden>
+      <header class="menu-heading">
+        <h1 id="menu-title">منو</h1>
+        <p id="settings-shop-name" hidden></p>
+      </header>
+      <div class="menu-list">
+        <section id="shop-settings-actions" class="menu-group" aria-labelledby="shop-menu-title">
+          <h2 id="shop-menu-title">مغازه</h2>
+          <a class="outline menu-row" href="/contacts">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3"/><path d="M5 19v-1a7 5 0 0 1 14 0v1"/></svg>
+            <span>مخاطبین</span>
+          </a>
+          <a id="manage-users" class="outline menu-row" href="/users" hidden>
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a6 5 0 0 1 12 0v1m1-14a3 3 0 0 1 0 6m2 3a5 4 0 0 1 3 4v1"/></svg>
+            <span>مدیریت کاربران</span>
+          </a>
+          <a id="shop-backup-link" class="outline menu-row" href="/settings/system-backup" hidden>
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/></svg>
+            <span>بک‌آپ مغازه</span>
+          </a>
+        </section>
+        <section id="superadmin-settings-actions" class="menu-group" aria-labelledby="admin-menu-title" hidden>
+          <h2 id="admin-menu-title">مدیریت</h2>
+          <a class="outline menu-row" href="/shops">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10v10h16V10M3 10l2-6h14l2 6M3 10h18m-11 10v-6h4v6"/></svg>
+            <span>مدیریت مغازه‌ها</span>
+          </a>
+          <a class="outline menu-row" href="/settings/system-backup">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/></svg>
+            <span>بک‌آپ کامل</span>
+          </a>
+        </section>
+        <section class="menu-group" aria-labelledby="app-menu-title">
+          <h2 id="app-menu-title">برنامه</h2>
+          <a class="outline menu-row" href="/settings/appearance">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16m-11-2v4m6-9v4M9 5v4"/></svg>
+            <span>تنظیمات</span>
+          </a>
+          <a id="menu-app-order" class="outline menu-row" href="/settings/app-order">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17h2"/></svg>
+            <span>سفارش اپ اختصاصی</span>
+          </a>
+        </section>
       </div>
-      <div id="shop-settings-actions" class="settings-actions">
-        <a class="outline" href="/contacts">مخاطبین</a>
-        <a id="manage-users" class="outline" href="/users" hidden>مدیریت کاربران</a>
-        <a id="shop-backup-link" class="outline" href="/settings/system-backup" hidden>بک‌آپ مغازه</a>
-        <a class="outline" href="/settings/app-order">سفارش اپ اختصاصی</a>
-        <button id="logout" class="outline" type="button">خروج از حساب</button>
-      </div>
-      <div id="superadmin-settings-actions" class="settings-actions" hidden>
-        <a class="primary" href="/settings/system-backup">بک‌آپ کامل</a>
-        <a class="outline" href="/shops">مدیریت مغازه‌ها</a>
-      </div>
+      <button id="logout" class="outline menu-row menu-logout" type="button">
+        <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9"/></svg>
+        <span>خروج از حساب</span>
+      </button>
     </main>
     <main id="appearance-settings" class="settings" hidden>
       <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
