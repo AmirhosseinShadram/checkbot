@@ -49,6 +49,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
   try {
     await start();
     assert.match(await (await fetch(base)).text(), /<html lang="fa" dir="rtl">/);
+    const dailyModule = await fetch(base + '/daily-receipts.js');
+    assert.equal(dailyModule.status, 200);
+    assert.match(await dailyModule.text(), /export function dailyReceipts/);
+
     const reportDayPage = await fetch(base + '/section-5/day?date=2026-12-18');
     assert.equal(reportDayPage.status, 200);
     assert.match(await reportDayPage.text(), /<main id="report-day"[^>]*hidden>/);

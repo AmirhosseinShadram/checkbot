@@ -162,6 +162,7 @@ const assets = new Map([
   ['/backup.js', ['backup.js', 'text/javascript']],
   ['/theme.js', ['theme.js', 'text/javascript']],
   ['/contact-name.js', ['contact-name.js', 'text/javascript']],
+  ['/daily-receipts.js', ['daily-receipts.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/service-worker.js', ['service-worker.js', 'text/javascript']],

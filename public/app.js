@@ -2,6 +2,7 @@ import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
+import { dailyReceipts } from './daily-receipts.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -788,10 +789,6 @@ function reportTransferLink(transfer, details) {
   return link;
 }
 
-function reportTransfer(transfer, details) {
-  return transferItem(reportTransferLink(transfer, details), transfer);
-}
-
 function followupCard(entry) {
   const { id, transfer, note, result } = entry;
   const pending = Boolean(transfer.followup_pending);
@@ -916,93 +913,51 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
 }
 
 const dailyFields = {
-  description: {
-    title: 'شرح حواله (اسم حساب)',
-    expected: 'مبلغ حواله‌های امروز',
-    paid: 'جمع دریافتی امروز',
-    remaining: 'مانده',
-    receipt: 'دریافتی امروز',
-    prior: 'دریافت امروز بابت حواله‌های روزهای دیگر',
-  },
-  sender: {
-    title: 'طرف اول (بستانکار)',
-    expected: 'مبلغ قابل واریز توسط بستانکار',
-    paid: 'واریزی امروز بستانکار',
-    remaining: 'ماندهٔ واریز بستانکار',
-    receipt: 'واریزی امروز',
-    prior: 'واریز امروز بابت حواله‌های روزهای دیگر',
-  },
-  recipient: {
-    title: 'طرف دوم (بدهکار)',
-    expected: 'مبلغ قابل پرداخت به مشتری',
-    paid: 'پرداختی امروز به مشتری',
-    remaining: 'ماندهٔ پرداخت به مشتری',
-    receipt: 'پرداختی امروز',
-    prior: 'پرداخت امروز بابت حواله‌های روزهای دیگر',
-  },
+  description: { title: 'شرح حواله (اسم حساب)', paid: 'جمع دریافتی امروز' },
+  sender: { title: 'طرف اول (بستانکار)', paid: 'جمع واریزی امروز بستانکار' },
+  recipient: { title: 'طرف دوم (بدهکار)', paid: 'جمع پرداختی امروز به مشتری' },
 };
 
-function dailyTransferGroup(title, entries, receiptLabel, fromOtherDay) {
-  const section = node('section', undefined, 'daily-group');
-  section.append(node('h3', title));
-  const ordered = entries.toSorted((first, second) =>
-    first.transfer.created.localeCompare(second.transfer.created) || first.transfer.id - second.transfer.id);
-  for (const { transfer, receivedToday, count } of ordered) {
-    const details = node('div', undefined, 'daily-transfer-details');
-    if (fromOtherDay) {
-      const date = node('div', undefined, 'daily-transfer-date');
-      date.append(node('span', 'تاریخ حواله'), pairedDates(new Date(transfer.created), fullDate));
-      details.append(date);
-    }
-    const received = node('div', undefined, 'daily-transfer-received');
-    received.append(node('span', receiptLabel), node('bdi', money(receivedToday)));
-    if (count) received.append(node('small', number.format(count) + ' فیش'));
-    details.append(received);
-    section.append(reportTransfer(transfer, details));
-  }
-  return section;
-}
+function dailyReceiptGroup({ transfer, receipts, subtotal }) {
+  const link = node('a', undefined, 'daily-transfer daily-receipt-group');
+  link.href = '/?transfer=' + transfer.id;
+  link.dataset.resultTransfer = transfer.id;
+  link.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
+  link.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
 
-function dailyTotal(label, amount, style = 'daily-total') {
-  const tile = node('div', undefined, style);
-  tile.append(node('span', label), node('bdi', money(amount)));
-  return tile;
+  const heading = node('div', undefined, 'daily-receipt-heading');
+  const parties = node('strong');
+  parties.dir = 'auto';
+  parties.append(transfer.sender, ' به ');
+  if (transfer.description) parties.append('(', transfer.description, ') ');
+  parties.append(transfer.recipient);
+  heading.append(parties);
+  const date = node('div', undefined, 'daily-transfer-date');
+  date.append(node('span', 'تاریخ حواله'), pairedDates(new Date(transfer.created), fullDate));
+  heading.append(date);
+
+  if (transfer.followup_pending) heading.append(node('span', 'بلاتکلیف', 'balance-badge followup-pending-tag'));
+  if (transfer.system_registered) heading.append(node('span', '✓ ثبت‌شده در سیستم', 'system-registered-label'));
+  link.append(heading);
+
+  const items = node('div', undefined, 'daily-receipt-list');
+  for (const receipt of receipts) {
+    const row = node('div', undefined, 'daily-receipt-row');
+    row.append(receiptMessage(receipt));
+    items.append(row);
+  }
+  link.append(items);
+  if (receipts.length > 1) {
+    const footer = node('div', undefined, 'daily-receipt-subtotal');
+    footer.append(node('span', 'جمع فیش‌های امروز این حواله'), node('bdi', money(subtotal)));
+    link.append(footer);
+  }
+  return link;
 }
 
 function dailyRole(field, query, term) {
   const labels = dailyFields[field];
-  const today = [];
-  const otherDays = [];
-  let paid = 0n;
-  let paidForOtherDays = 0n;
-  let expected = 0n;
-  let remaining = 0n;
-  let shortage = 0n;
-  let excess = 0n;
-  for (const transfer of dailyTransfers) {
-    if (!contactKey(normalizeDigits(transfer[field])).includes(query)) continue;
-    const createdToday = dayKey.format(new Date(transfer.created)) === shownDay;
-    const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === shownDay);
-    if (!createdToday && receipts.length === 0) continue;
-
-    const receivedToday = receipts.reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
-    const entry = { transfer, receivedToday, count: receipts.length };
-    paid += receivedToday;
-    if (!createdToday) {
-      otherDays.push(entry);
-      paidForOtherDays += receivedToday;
-      continue;
-    }
-
-    today.push(entry);
-    const amount = BigInt(transfer.amount);
-    expected += amount;
-    const difference = deposited(transfer) - amount;
-    if (difference > 0n) excess += difference;
-    else if (transfer.heart_closed) shortage -= difference;
-    else remaining -= difference;
-  }
-
+  const { groups, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay);
   const section = node('section', undefined, 'daily-role');
   section.dataset.dailyRole = field;
   const heading = node('h2', labels.title);
@@ -1011,24 +966,21 @@ function dailyRole(field, query, term) {
   const header = node('header', undefined, 'daily-result-heading');
   header.append(heading, node('bdi', term, 'daily-result-term'));
   section.append(header);
-  if (!today.length && !otherDays.length) {
-    section.append(node('p', 'حواله یا فیشی مطابق جست‌وجو برای امروز پیدا نشد.', 'contact-empty'));
+  if (!count) {
+    section.append(node('p', 'فیشی مطابق جست‌وجو برای امروز پیدا نشد.', 'contact-empty'));
     return section;
   }
 
   const summary = node('div', undefined, 'daily-summary');
-  const paidTile = dailyTotal(labels.paid, paid);
-  if (otherDays.length) {
-    const prior = node('small', 'بابت حواله‌های روزهای دیگر ');
-    prior.append(node('bdi', money(paidForOtherDays)));
-    paidTile.append(prior);
-  }
-  summary.append(dailyTotal(labels.expected, expected), paidTile, dailyTotal(labels.remaining, remaining, 'balance-remaining'));
-  if (shortage > 0n) summary.append(dailyTotal('کسری', shortage, 'balance-shortage'));
-  if (excess > 0n) summary.append(dailyTotal('اضافه‌واریزی', excess, 'balance-excess'));
-  section.append(node('p', 'مبالغ به میلیون تومان', 'daily-unit'), summary);
-  if (today.length) section.append(dailyTransferGroup('حواله‌های ثبت‌شده امروز', today, labels.receipt, false));
-  if (otherDays.length) section.append(dailyTransferGroup(labels.prior, otherDays, labels.receipt, true));
+  const paidTile = node('div', undefined, 'daily-total');
+  paidTile.append(node('span', labels.paid), node('bdi', money(total)), node('small', 'میلیون تومان'));
+  const countTile = node('div', undefined, 'daily-total');
+  countTile.append(node('span', 'تعداد فیش‌های امروز'), node('bdi', number.format(count)));
+  summary.append(paidTile, countTile);
+  section.append(summary);
+  const list = node('div', undefined, 'daily-group');
+  for (const group of groups) list.append(dailyReceiptGroup(group));
+  section.append(list);
   return section;
 }
 
