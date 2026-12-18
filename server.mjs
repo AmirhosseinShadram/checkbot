@@ -21,7 +21,8 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL,
-    cookie_refreshed_at INTEGER NOT NULL DEFAULT 0
+    cookie_refreshed_at INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS transfers (
     id INTEGER PRIMARY KEY, amount TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
@@ -70,6 +71,10 @@ try {
   if (!all('PRAGMA table_info(sessions)').some(column => column.name === 'cookie_refreshed_at')) {
     db.exec('ALTER TABLE sessions ADD COLUMN cookie_refreshed_at INTEGER NOT NULL DEFAULT 0');
   }
+  if (!all('PRAGMA table_info(sessions)').some(column => column.name === 'last_seen')) {
+    db.exec('ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(user_id)');
   const transferColumns = all('PRAGMA table_info(transfers)').map(column => column.name);
   if (!transferColumns.includes('description')) {
     db.exec("ALTER TABLE transfers ADD COLUMN description TEXT NOT NULL DEFAULT ''");
@@ -495,6 +500,30 @@ function unreadChat({ id, shop_id }) {
   `, shop_id, id, id).count;
 }
 
+const presenceTimeout = 20 * 1000;
+const presenceWriteInterval = 5 * 1000;
+
+function touchPresence(session, user) {
+  const time = Date.now();
+  if (user.last_seen > time - presenceWriteInterval) return;
+  // Reuse the chat polling requests; limit database writes per session.
+  run('UPDATE sessions SET last_seen = ? WHERE token = ? AND last_seen <= ?',
+    time, session, time - presenceWriteInterval);
+}
+
+function onlineShopUsers(shop) {
+  const time = Date.now();
+  return all(`
+    SELECT u.id, u.name FROM users u
+    WHERE u.shop_id = ? AND u.deleted_at IS NULL
+      AND EXISTS (
+        SELECT 1 FROM sessions s WHERE s.user_id = u.id
+          AND s.last_seen > ? AND (s.expires = ? OR s.expires > ?)
+      )
+    ORDER BY u.name COLLATE NOCASE, u.id
+  `, shop, time - presenceTimeout, persistentSession, time);
+}
+
 function chatMessages(requestUrl, user) {
   const query = new URL(requestUrl, 'http://localhost').searchParams;
   const before = query.get('before');
@@ -513,7 +542,7 @@ function chatMessages(requestUrl, user) {
   const more = messages.length > 50;
   if (more) messages.pop();
   if (after === null) messages.reverse();
-  return { messages, more, unread: unreadChat(user) };
+  return { messages, more, unread: unreadChat(user), online: onlineShopUsers(user.shop_id) };
 }
 
 function sendChatMessage({ id, shop_id }, data) {
@@ -630,7 +659,7 @@ function saveReaction(user, { target, id, emoji, active }) {
 function requireSession(token) {
   const user = token && get(`
     SELECT u.id, u.name, u.role, u.shop_id, shops.name AS shop_name,
-      s.expires AS session_expires, s.cookie_refreshed_at
+      s.expires AS session_expires, s.cookie_refreshed_at, s.last_seen
     FROM sessions s JOIN users u ON s.user_id = u.id LEFT JOIN shops ON shops.id = u.shop_id
     WHERE s.token = ? AND (s.expires = ? OR s.expires > ?) AND u.deleted_at IS NULL
   `, token, persistentSession, Date.now());
@@ -830,8 +859,14 @@ async function route(request, response, path) {
     const records = validateBackup(await authorizedBody(12 * 1024 * 1024));
     return transaction(() => restoreBackup(db, records, user));
   }
-  if (method === 'GET' && path === '/api/chat') return chatMessages(request.url, user);
-  if (method === 'GET' && path === '/api/chat/unread') return { unread: unreadChat(user) };
+  if (method === 'GET' && path === '/api/chat') {
+    touchPresence(session, user);
+    return chatMessages(request.url, user);
+  }
+  if (method === 'GET' && path === '/api/chat/unread') {
+    touchPresence(session, user);
+    return { unread: unreadChat(user) };
+  }
   if (method === 'POST' && path === '/api/chat/messages') {
     const message = sendChatMessage(user, await authorizedBody());
     response.statusCode = 201;

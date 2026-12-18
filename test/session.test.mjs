@@ -74,7 +74,7 @@ test('persistent sessions survive restarts, renew cookies, upgrade valid legacy 
     const expiredOld = randomBytes(32).toString('hex');
     withDb(db => {
       // Re-create the prior schema to verify upgrading an existing deployment.
-      db.exec('ALTER TABLE sessions DROP COLUMN cookie_refreshed_at');
+      db.exec('ALTER TABLE sessions DROP COLUMN cookie_refreshed_at; ALTER TABLE sessions DROP COLUMN last_seen');
       const insert = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
       insert.run(hash(validOld), userId, Date.now() + 60 * 60 * 1000);
       insert.run(hash(expiredOld), userId, Date.now() - 1);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { scryptSync } from 'node:crypto';
+import { createHash, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -136,6 +136,29 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     assert.equal((await api('chat/unread', clerk.cookie)).body.unread, 1);
     assert.deepEqual((await api('chat?before=' + (message.id + 1), two)).body.messages, []);
     await api('chat/read', two, { data: { through: message.id }, status: 404 });
+
+    // The presence heartbeat works outside chat, excludes other shops and
+    // counts a person only once even with two active sessions.
+    await api('chat', owner.cookie, { status: 403 });
+    await api('chat/unread', foreign.cookie);
+    await api('chat/unread', one);
+    const duplicate = await login('clerkone');
+    await api('chat/unread', duplicate.cookie);
+    const visibleToOne = (await api('chat', one)).body.online;
+    assert.deepEqual(visibleToOne.map(person => person.name).sort(), ['adminone', 'حسابدار یک'].sort());
+    assert.equal(visibleToOne.filter(person => person.id === clerk.body.id).length, 1);
+    assert.deepEqual((await api('chat', two)).body.online.map(person => person.name).sort(), ['admintwo', 'حسابدار دو'].sort());
+    await api('logout', duplicate.cookie, { data: {} });
+    assert.ok((await api('chat', one)).body.online.some(person => person.id === clerk.body.id));
+    const presenceDb = new DatabaseSync(dbPath);
+    try {
+      const token = createHash('sha256').update(clerk.cookie.split('=')[1]).digest('hex');
+      presenceDb.prepare('UPDATE sessions SET last_seen = ? WHERE token = ?').run(Date.now() - 21000, token);
+    } finally { presenceDb.close(); }
+    assert.deepEqual((await api('chat', one)).body.online.map(person => person.name), ['adminone']);
+    await api('chat/unread', clerk.cookie);
+    assert.ok((await api('chat', one)).body.online.some(person => person.id === clerk.body.id));
+
 
     const backup = { version: 1, transfers: [{ id: 42, key: 'a'.repeat(32), amount: '1000000000', created,
       sender: 'نمونه بک‌آپ', description: '', recipient: 'نمونه گیرنده', author: '', baabroo: 0, heartClosed: 0,

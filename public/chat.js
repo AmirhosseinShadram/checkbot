@@ -12,6 +12,33 @@ export function createChat(api) {
   const input = find('chat-text');
   const send = form.querySelector('button');
   const error = find('chat-error');
+  const presenceCount = find('chat-online-count');
+  const presenceList = find('chat-online-list');
+  let presenceKey = null;
+
+  function renderPresence(users) {
+    const key = users === null ? 'unavailable' : JSON.stringify(users);
+    if (presenceKey === key) return;
+    presenceKey = key;
+    presenceList.replaceChildren();
+    if (users === null) {
+      presenceCount.textContent = 'وضعیت آنلاین در دسترس نیست';
+      return;
+    }
+    presenceCount.textContent = number.format(users.length) + ' نفر آنلاین';
+    for (const user of users) {
+      const item = document.createElement('li');
+      item.className = 'chat-online-user';
+      const dot = document.createElement('span');
+      dot.className = 'chat-online-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('bdi');
+      name.textContent = user.name + (user.id === session?.userId ? ' (شما)' : '');
+      item.append(dot, name);
+      presenceList.append(item);
+    }
+  }
+
   const number = new Intl.NumberFormat('fa-IR');
   const clock = new Intl.DateTimeFormat('fa-IR', { timeStyle: 'short', timeZone: 'Asia/Tehran' });
   const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
@@ -74,7 +101,7 @@ export function createChat(api) {
 
   async function refresh() {
     const state = session;
-    if (!state) return;
+    if (!state || document.visibilityState !== 'visible') return;
     if (state.refreshing) {
       state.refreshAgain = true;
       return;
@@ -89,6 +116,7 @@ export function createChat(api) {
         const batch = await api(firstPage ? 'chat' : 'chat?after=' + state.newest);
         if (session !== state || !dialog.open) return;
         const follow = firstPage || atBottom() || state.followSend;
+        renderPresence(Array.isArray(batch.online) ? batch.online : null);
         if (batch.messages.length) {
           list.append(...batch.messages.map(message => messageCard(message, state.userId)));
           state.oldest ||= batch.messages[0].id;
@@ -111,13 +139,16 @@ export function createChat(api) {
         }
       }
     } catch {
+      if (session === state && dialog.open) renderPresence(null);
       if (session === state && dialog.open && !state.loaded) {
         empty.textContent = 'دریافت پیام‌ها ناموفق بود. دوباره تلاش می‌شود.';
         empty.hidden = false;
       }
     } finally {
       state.refreshing = false;
-      if (session === state) timer = setTimeout(refresh, state.refreshAgain || inChat !== dialog.open ? 0 : 2000);
+      if (session === state && document.visibilityState === 'visible') {
+        timer = setTimeout(refresh, state.refreshAgain || inChat !== dialog.open ? 0 : 2000);
+      }
     }
   }
 
@@ -157,6 +188,7 @@ export function createChat(api) {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refresh();
+    else clearTimeout(timer);
   });
 
   form.addEventListener('submit', async event => {
@@ -212,6 +244,9 @@ export function createChat(api) {
     empty.hidden = true;
     error.hidden = true;
     list.replaceChildren();
+    presenceList.replaceChildren();
+    presenceCount.textContent = 'در حال بررسی وضعیت آنلاین…';
+    presenceKey = null;
     form.reset();
     send.disabled = false;
     input.readOnly = false;
@@ -233,6 +268,9 @@ export function createChat(api) {
         empty.textContent = 'در حال دریافت پیام‌ها…';
         empty.hidden = false;
       }
+      presenceList.replaceChildren();
+      presenceCount.textContent = 'در حال بررسی وضعیت آنلاین…';
+      presenceKey = null;
       dialog.showModal();
       fitViewport();
       scrollToEnd();

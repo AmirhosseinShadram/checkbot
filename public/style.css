@@ -1205,12 +1205,48 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 }
 .chat-dialog[open] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 .chat-dialog .chat-header { gap: 8px; margin: 0; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .chat-header h2 { font-size: 1.0625rem; margin-inline-end: auto; }
 .chat-header #chat-new { white-space: nowrap; }
 .chat-header .close { flex-shrink: 0; width: 44px; min-height: 44px; }
+.chat-presence {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.chat-online-count { color: var(--muted); font-size: .75rem; }
+.chat-online-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 76px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 0 3px;
+  scrollbar-width: thin;
+}
+.chat-online-list:empty { display: none; }
+.chat-online-user {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--excess-line);
+  border-radius: 999px;
+  background: var(--excess-bg);
+  color: var(--excess-text);
+  font-size: .75rem;
+}
+.chat-online-user bdi { overflow-wrap: anywhere; min-width: 0; }
+.chat-online-dot { inline-size: 8px; block-size: 8px; flex: none; background: var(--registered-line); border-radius: 50%; }
 .chat-log { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; }
 #chat-older { display: block; margin: 0 auto 10px; }
 .chat-messages { display: grid; gap: 6px; justify-items: start; }
