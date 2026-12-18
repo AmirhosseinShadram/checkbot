@@ -636,64 +636,52 @@ function scrollToLatestTransfer() {
 
 function reactionBar(message, interactive = true) {
   const bar = node('span', undefined, 'reactions');
-  for (const [emoji, label, off, on] of [
-    ['fire', 'آتش', '🔥', '🔥'],
-    ['heart', 'فیش نمیاد'],
-  ]) {
-    const button = node(interactive ? 'button' : 'span', undefined, 'reaction ' + emoji);
-    button.setAttribute('aria-label', label);
-    const isActive = () => emoji === 'heart' ? Boolean(message.heart_closed) : message.reactions.includes(emoji);
-    function showReaction(control) {
-      const active = isActive();
-      if (interactive) control.setAttribute('aria-pressed', String(active));
-      else control.dataset.active = String(active);
-      control.textContent = (active ? on : off) ?? label;
-      if (emoji === 'heart') control.title = active ? 'حواله بسته شده است' : 'در انتظار فیش';
+  const button = node(interactive ? 'button' : 'span', '🔥', 'reaction fire');
+  const isActive = () => Boolean(message.heart_closed);
+  function showReaction(control) {
+    const active = isActive();
+    const label = active ? 'فیش نمیاد' : 'فیش میاد';
+    if (control.tagName === 'BUTTON') {
+      control.setAttribute('aria-pressed', String(active));
+      control.setAttribute('aria-label', 'فیش نمیاد');
+    } else {
+      control.dataset.active = String(active);
+      control.setAttribute('role', 'img');
+      control.setAttribute('aria-label', label);
     }
-    showReaction(button);
-    bar.append(button);
-    if (!interactive) {
-      button.setAttribute('role', 'img');
-      button.setAttribute('aria-label', label + (isActive() ? ' فعال' : ' غیرفعال'));
-      continue;
-    }
-    button.type = 'button';
-    button.dataset.reaction = message.id + ':' + emoji;
-    button.addEventListener('click', async event => {
-      event.stopPropagation();
-      const active = !isActive();
-      const hadFocus = document.activeElement === button;
-      button.disabled = true;
-      try {
-        const result = await api('reactions', { target: 'transfer', id: message.id, emoji, active });
-        const current = transfers.find(transfer => transfer.id === message.id);
-        if (emoji === 'heart') {
-          const wasVisible = current && matchesLedgerFilter(current);
-          message.heart_closed = result.active;
-          for (const item of document.querySelectorAll(`[data-balance-transfer="${message.id}"]`)) {
-            renderTransferBalance(item, message);
-          }
-          if (current) {
-            current.heart_closed = result.active;
-            if (wasVisible !== matchesLedgerFilter(current)) {
-              renderList();
-              if (hadFocus && !$('#ledger').hidden) $('#ledger-filter summary').focus();
-            }
-          }
-        } else {
-          message.reactions = active ? [...message.reactions, emoji] : message.reactions.filter(item => item !== emoji);
-          if (current) current.reactions = message.reactions;
-        }
-        for (const control of document.querySelectorAll(`[data-reaction="${button.dataset.reaction}"]`)) {
-          showReaction(control);
-        }
-      } catch (issue) {
-        notify(issue.message);
-      } finally {
-        button.disabled = false;
-      }
-    });
+    control.title = label;
   }
+  showReaction(button);
+  bar.append(button);
+  if (!interactive) return bar;
+  button.type = 'button';
+  button.dataset.reaction = message.id + ':fire';
+  button.addEventListener('click', async event => {
+    event.stopPropagation();
+    const hadFocus = document.activeElement === button;
+    button.disabled = true;
+    try {
+      const result = await api('reactions', { target: 'transfer', id: message.id, emoji: 'fire', active: !isActive() });
+      const current = transfers.find(transfer => transfer.id === message.id);
+      const wasVisible = current && matchesLedgerFilter(current);
+      message.heart_closed = result.active;
+      if (current) current.heart_closed = result.active;
+      for (const item of document.querySelectorAll(`[data-balance-transfer="${message.id}"]`)) {
+        renderTransferBalance(item, message);
+      }
+      if (current && wasVisible !== matchesLedgerFilter(current)) {
+        renderList();
+        if (hadFocus && !$('#ledger').hidden) $('#ledger-filter summary').focus();
+      }
+      for (const control of document.querySelectorAll(`[data-reaction="${button.dataset.reaction}"]`)) {
+        showReaction(control);
+      }
+    } catch (issue) {
+      notify(issue.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
   return bar;
 }
 
@@ -717,6 +705,7 @@ function transferMessage(transfer, { showProgress = false, highlighted = {}, tim
   if (transfer.author) metadata.append(transfer.author, ' · ');
   metadata.append(timestamp ?? time.format(new Date(transfer.created)));
   message.append(node('span', 'حواله بانکی', 'message-label'), line, metadata);
+  if (transfer.system_registered) message.append(node('span', '✓ ثبت‌شده در سیستم', 'system-registered-label'));
   if (showProgress) message.append(transferProgress(transfer));
   return message;
 }
@@ -762,6 +751,7 @@ function transferItem(card, transfer) {
   const item = node('div', undefined, 'transfer-item');
   item.dataset.balanceTransfer = transfer.id;
   card.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
+  card.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
   item.append(card);
   renderTransferBalance(item, transfer);
   return item;
@@ -808,6 +798,7 @@ function followupCard(entry) {
   const card = node('article', undefined, 'followup-entry');
   card.dataset.followup = id;
   card.classList.toggle('is-followup-pending', pending);
+  card.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
   card.append(node('span', pending ? 'بلاتکلیف' : 'انجام شد',
     'balance-badge ' + (pending ? 'followup-pending-tag' : 'balance-excess')));
   const transferDate = node('div', undefined, 'followup-transfer-date');
@@ -829,7 +820,7 @@ function followupCard(entry) {
   const controls = node('div', undefined, 'settings-actions');
   for (const [mode, label] of [
     ['note', note ? 'ویرایش توضیح' : 'افزودن توضیح'],
-    ['result', pending ? 'ثبت نتیجه و انجام' : 'ویرایش نتیجه'],
+    ['result', pending ? 'انجام شد' : 'ویرایش نتیجه'],
     ['remove', 'برداشتن از پیگیری'],
   ]) {
     const button = node('button', label, 'outline');
@@ -890,6 +881,7 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
   const result = node('article', undefined, 'report-transfer');
   result.dataset.balanceTransfer = transfer.id;
   result.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
+  result.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
   const transferLink = reportTransferLink(transfer);
   transferLink.classList.add('report-transfer-link');
   result.append(transferLink, reactionBar(transfer, false));
@@ -1264,7 +1256,26 @@ function renderDetail() {
     card.tabIndex = 0;
     card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
   }
-  const messages = [dateDivider(transfer.created), preview, receiptThread(transfer)];
+  const registration = node('button', transfer.system_registered ? '✓ ثبت‌شده در سیستم' : 'ثبت در سیستم', 'outline system-registration');
+  registration.type = 'button';
+  registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
+  registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم' : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
+  registration.disabled = !transfer.receipts.length;
+  if (!transfer.receipts.length) registration.title = 'ابتدا حداقل یک فیش ثبت کنید';
+  registration.addEventListener('click', async () => {
+    registration.disabled = true;
+    try {
+      await api('transfers/' + transfer.id + '/system-registration', { registered: !transfer.system_registered }, 'PATCH');
+      if (workspacePath === '/' && selected === transfer.id) {
+        await loadTransfers();
+        $('.system-registration')?.focus({ preventScroll: true });
+      }
+    } catch (issue) {
+      notify(issue.message);
+      registration.disabled = false;
+    }
+  });
+  const messages = [dateDivider(transfer.created), preview, registration, receiptThread(transfer)];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
       if (child !== existingForm) child.remove();
@@ -1743,9 +1754,9 @@ let followupEditor;
 function openFollowup(mode, entry) {
   const pending = Boolean(entry.transfer?.followup_pending);
   const [title, label, submit] = {
-    add: ['افزودن به نیاز به پیگیری', 'دلیل پیگیری', 'افزودن به پیگیری'],
-    note: ['توضیح پیگیری', 'توضیح پیگیری', 'ذخیرهٔ توضیح'],
-    result: ['نتیجهٔ پیگیری', 'نتیجهٔ پیگیری', pending ? 'ثبت نتیجه و انجام' : 'ذخیرهٔ نتیجه'],
+    add: ['افزودن به نیاز به پیگیری', 'دلیل پیگیری (اختیاری)', 'افزودن به پیگیری'],
+    note: ['توضیح پیگیری', 'توضیح پیگیری (اختیاری)', 'ذخیرهٔ توضیح'],
+    result: ['نتیجهٔ پیگیری', 'نتیجهٔ پیگیری (اختیاری)', pending ? 'انجام شد' : 'ذخیرهٔ نتیجه'],
     remove: ['برداشتن از پیگیری', '', 'برداشتن از پیگیری'],
   }[mode];
   followupEditor = { mode, entry };
@@ -1754,7 +1765,7 @@ function openFollowup(mode, entry) {
   $('#followup-text-label').textContent = label;
   $('#followup-text-field').hidden = removing;
   $('#followup-remove-message').hidden = !removing;
-  followupText.required = mode === 'add' || mode === 'result';
+  followupText.required = false;
   followupText.value = (mode === 'note' ? entry.note : mode === 'result' && !pending ? entry.result : '') ?? '';
   clearFollowupNote.hidden = mode !== 'note' || !entry.note;
   followupSubmit.textContent = submit;

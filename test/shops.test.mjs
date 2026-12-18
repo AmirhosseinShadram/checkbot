@@ -81,6 +81,7 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     const { body: legacyTransfers } = await api('transfers', legacy.cookie);
     assert.deepEqual(legacyTransfers.map(item => item.id), [42]);
     assert.equal(legacyTransfers[0].description, '');
+    assert.equal(legacyTransfers[0].system_registered, 0);
     assert.equal((await api('shops', owner.cookie)).body[0].admin_username, 'legacyadmin');
     await api('transfers', owner.cookie, { status: 403 });
     await api('shops', legacy.cookie, { data: {}, status: 403 });
@@ -117,6 +118,9 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('receipts/' + receipt.id, two, mutate('DELETE'));
     await api('receipts/' + receipt.id, two, mutate('PATCH'));
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'heart', active: true }, status: 404 });
+    await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'fire', active: true }, status: 404 });
+    await api('transfers/' + transfer.id + '/system-registration', two, mutate('PATCH', 404, { registered: true }));
+
     assert.deepEqual((await api('contacts', one)).body, []);
     const { body: contact } = await api('contacts', one, {
       data: { name: 'فروشنده', accountingCode: '370' }, status: 201,

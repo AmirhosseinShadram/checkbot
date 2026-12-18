@@ -30,6 +30,9 @@ time,bdi{font-variant-numeric:tabular-nums}
 .day > summary:hover,.receipts > summary:hover{color:#14526a}
 .transfer-card{margin-bottom:14px;border:1px solid #ccdbe3;border-radius:16px;background:#fff;overflow-wrap:anywhere;box-shadow:0 4px 14px #213f4f0d}
 .transfer-card.is-followup-pending{border-color:#c78891;background:linear-gradient(140deg,#f6dce0,#fff 85%)}
+.transfer-card.is-system-registered{border-color:#368759;box-shadow:inset 0 0 0 1px #368759}
+.transfer-card.is-system-registered:not(.is-followup-pending){background:linear-gradient(140deg,#e1f3e9,#fff 85%)}
+.system-registered-status{color:#21573f;font-size:.85rem;font-weight:700}
 .followup-status{margin-bottom:6px;color:#873e4b;font-size:.85rem;font-weight:700}
 .transfer-body,.receipts{padding:14px clamp(12px,3vw,21px)}
 .transfer-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(7.5rem,auto);align-items:start;gap:10px 16px}
@@ -169,6 +172,8 @@ export function createBackup({
 
   function resultCard({ transfer, matchedReceipts }, highlighted, priorReceiptState) {
     const section = node('article', undefined, 'backup-entry backup-screen-entry');
+    section.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
+    section.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
     const date = node('time');
     date.dateTime = transfer.created;
     const solar = resultDate(transfer.created);
@@ -304,6 +309,10 @@ export function createBackup({
     if (transfer.followup_pending) {
       card.classList.add('is-followup-pending');
       body.append(node('p', 'پیگیری بلاتکلیف', 'followup-status'));
+    }
+    if (transfer.system_registered) {
+      card.classList.add('is-system-registered');
+      body.append(node('p', '✓ ثبت‌شده در سیستم', 'system-registered-status'));
     }
     const heading = node('header', undefined, 'transfer-heading');
     const parties = node('dl', undefined, 'parties');

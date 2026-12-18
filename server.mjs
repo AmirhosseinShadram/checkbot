@@ -26,7 +26,8 @@ db.exec(`
     id INTEGER PRIMARY KEY, amount TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL,
     baabroo INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), created TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '', deleted_at TEXT,
-    heart_closed INTEGER NOT NULL DEFAULT 0 CHECK(heart_closed IN (0, 1))
+    heart_closed INTEGER NOT NULL DEFAULT 0 CHECK(heart_closed IN (0, 1)),
+    system_registered INTEGER NOT NULL DEFAULT 0 CHECK(system_registered IN (0, 1))
   );
   CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY, transfer_id INTEGER NOT NULL REFERENCES transfers(id), amount TEXT NOT NULL,
@@ -80,6 +81,9 @@ try {
       );
     `);
   }
+  if (!transferColumns.includes('system_registered')) {
+    db.exec('ALTER TABLE transfers ADD COLUMN system_registered INTEGER NOT NULL DEFAULT 0 CHECK(system_registered IN (0, 1))');
+  }
   const receiptColumns = all('PRAGMA table_info(receipts)').map(column => column.name);
   if (!receiptColumns.includes('deleted_at')) {
     db.exec('ALTER TABLE receipts ADD COLUMN deleted_at TEXT');
@@ -89,26 +93,43 @@ try {
   }
   migrateShops(db);
   configureBackup(db);
-  db.exec(`
+  const createFollowups = `
     CREATE TABLE IF NOT EXISTS transfer_followups (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       transfer_id INTEGER NOT NULL UNIQUE REFERENCES transfers(id),
       note TEXT NOT NULL CHECK(length(note) <= 500),
       result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500),
-      pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL)),
+      pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1)),
       added_at TEXT
     );
-  `);
+  `;
+  db.exec(createFollowups);
   const followupColumns = all('PRAGMA table_info(transfer_followups)').map(column => column.name);
   if (!followupColumns.includes('pending')) {
     db.exec(`
       ALTER TABLE transfer_followups ADD COLUMN pending INTEGER NOT NULL DEFAULT 1
-        CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL));
+        CHECK(pending IN (0, 1));
       UPDATE transfer_followups SET pending = 0 WHERE result IS NOT NULL;
     `);
   }
   if (!followupColumns.includes('added_at')) {
     db.exec('ALTER TABLE transfer_followups ADD COLUMN added_at TEXT');
+  }
+  // Older databases required a written result before a follow-up could be completed.
+  // Keep the text and completion status independent, preserving existing records and IDs.
+  if (get("SELECT sql FROM sqlite_master WHERE name = 'transfer_followups'").sql.includes('pending = 1 OR result IS NOT NULL')) {
+    const sequence = get("SELECT seq FROM sqlite_sequence WHERE name = 'transfer_followups'")?.seq;
+    db.exec('ALTER TABLE transfer_followups RENAME TO transfer_followups_old');
+    db.exec(createFollowups);
+    db.exec(`
+      INSERT INTO transfer_followups (id, transfer_id, note, result, pending, added_at)
+      SELECT id, transfer_id, note, result, pending, added_at FROM transfer_followups_old;
+      DROP TABLE transfer_followups_old;
+    `);
+    if (sequence !== undefined) {
+      run("DELETE FROM sqlite_sequence WHERE name = 'transfer_followups'");
+      run("INSERT INTO sqlite_sequence (name, seq) VALUES ('transfer_followups', ?)", sequence);
+    }
   }
   if (!all('PRAGMA table_info(contacts)').some(column => column.name === 'accounting_code')) {
     db.exec("ALTER TABLE contacts ADD COLUMN accounting_code TEXT NOT NULL DEFAULT ''");
@@ -508,13 +529,6 @@ function markChatRead(user, through) {
 
 function transferRows(user, onlyFollowed = false) {
   const followed = onlyFollowed ? 'AND EXISTS (SELECT 1 FROM transfer_followups f WHERE f.transfer_id = t.id)' : '';
-  const reactions = new Map();
-  for (const { message_id, emoji } of all(
-    "SELECT message_id, emoji FROM message_reactions WHERE user_id = ? AND target = 'transfer' AND emoji = 'fire'", user.id
-  )) {
-    if (!reactions.has(message_id)) reactions.set(message_id, []);
-    reactions.get(message_id).push(emoji);
-  }
   const transfers = all(`
     SELECT t.*, COALESCE(t.imported_author, u.name) AS author, COALESCE(f.pending, 0) AS followup_pending
     FROM transfers t JOIN users u ON t.user_id = u.id
@@ -524,7 +538,7 @@ function transferRows(user, onlyFollowed = false) {
   const byId = new Map(transfers.map(transfer => {
     transfer.receipts = [];
     transfer.canEdit = true;
-    transfer.reactions = reactions.get(transfer.id) || [];
+    transfer.reactions = transfer.heart_closed ? ['fire'] : [];
     return [transfer.id, transfer];
   }));
   for (const receipt of all(`
@@ -550,8 +564,8 @@ function followupRows(user) {
   });
 }
 
-function followupNote(value, required) {
-  if (!required && typeof value === 'string' && !value.trim()) return '';
+function followupNote(value) {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) return '';
   return field(value, 'توضیح پیگیری', 500);
 }
 
@@ -561,7 +575,7 @@ function mutateFollowup(shop, id, method, data) {
       if (!Number.isSafeInteger(data.transferId) || data.transferId < 1) fail(400, 'شناسهٔ حواله نامعتبر است.');
       const transfer = get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', data.transferId, shop);
       if (!transfer) fail(404, 'حواله پیدا نشد.');
-      const note = followupNote(data.note, true);
+      const note = followupNote(data.note);
       const existing = get('SELECT id FROM transfer_followups WHERE transfer_id = ?', transfer.id);
       if (existing) return { ...existing, existing: true };
       const { lastInsertRowid } = run('INSERT INTO transfer_followups (transfer_id, note, added_at) VALUES (?, ?, ?)',
@@ -576,12 +590,12 @@ function mutateFollowup(shop, id, method, data) {
     if (method === 'DELETE') {
       run('DELETE FROM transfer_followups WHERE id = ?', id);
     } else {
-      const note = data.note === undefined ? entry.note : followupNote(data.note, false);
+      const note = data.note === undefined ? entry.note : followupNote(data.note);
       if (data.reopen !== undefined && (data.reopen !== true || data.result !== undefined)) {
         fail(400, 'وضعیت پیگیری نامعتبر است.');
       }
       const completing = data.result !== undefined;
-      const result = completing ? followupNote(data.result, true) : entry.result;
+      const result = completing ? (followupNote(data.result) || null) : entry.result;
       const pending = data.reopen ? 1 : completing ? 0 : entry.pending;
       run('UPDATE transfer_followups SET note = ?, result = ?, pending = ? WHERE id = ?', note, result, pending, id);
     }
@@ -596,18 +610,9 @@ function saveReaction(user, { target, id, emoji, active }) {
   }
   const message = get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, user.shop_id);
   if (!message) fail(404, 'پیام پیدا نشد.');
-  if (emoji === 'heart') {
-    const result = run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
-    if (!result.changes) fail(404, 'پیام پیدا نشد.');
-    return { active };
-  }
-  if (active) {
-    run('INSERT OR IGNORE INTO message_reactions VALUES (?, ?, ?, ?)', user.id, target, id, emoji);
-  } else {
-    run('DELETE FROM message_reactions WHERE user_id = ? AND target = ? AND message_id = ? AND emoji = ?',
-      user.id, target, id, emoji);
-  }
-  return {};
+  // The fire is now the shared closed status; accept heart from older clients.
+  run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
+  return { active };
 }
 
 function requireSession(token) {
@@ -638,7 +643,7 @@ function shopBackupSnapshot(user) {
     shopId: user.shop_id,
     transfers: rows.map(transfer => ({
       ...record(transfer), sender: transfer.sender, recipient: transfer.recipient,
-      description: transfer.description, baabroo: transfer.baabroo, heartClosed: transfer.heart_closed,
+      description: transfer.description, baabroo: transfer.baabroo, heartClosed: transfer.heart_closed, systemRegistered: transfer.system_registered,
       receipts: transfer.receipts.map(receipt => ({
         ...record(receipt), note: receipt.note, trackingCode: receipt.tracking_code,
       })),
@@ -857,6 +862,22 @@ async function route(request, response, path) {
       return { id };
     }
   }
+  const registrationPath = path.match(/^\/api\/transfers\/(\d{1,15})\/system-registration$/);
+  if (method === 'PATCH' && registrationPath) {
+    const { registered } = await authorizedBody();
+    if (typeof registered !== 'boolean') fail(400, 'وضعیت ثبت در سیستم نامعتبر است.');
+    return transaction(() => {
+      const id = Number(registrationPath[1]);
+      if (!get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop)) {
+        fail(404, 'حواله پیدا نشد.');
+      }
+      if (registered && !get('SELECT id FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL LIMIT 1', id, shop)) {
+        fail(400, 'ابتدا حداقل یک فیش ثبت کنید.');
+      }
+      run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(registered), id, shop);
+      return { registered };
+    });
+  }
   const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);
   if (transferPath && ['PATCH', 'DELETE'].includes(method)) {
     const data = await authorizedBody();
@@ -892,6 +913,7 @@ async function route(request, response, path) {
         if (value === receipt.amount && code === receipt.tracking_code) return { id };
         run('UPDATE receipts SET amount = ?, tracking_code = ? WHERE id = ? AND shop_id = ?', value, code, id, shop);
       }
+      run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transfer.id, shop);
       return { id };
     });
   }
@@ -910,6 +932,7 @@ async function route(request, response, path) {
         INSERT INTO receipts(shop_id, transfer_id, amount, note, tracking_code, user_id, created)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `, shop, transfer.id, value, note, code, user.id, timestamp);
+      run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transfer.id, shop);
       return result.lastInsertRowid;
     });
     response.statusCode = 201;

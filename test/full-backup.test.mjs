@@ -63,6 +63,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/transfers/' + transfer.id + '/receipts', {
       cookie: admin, data: { amount: '40', trackingCode: '00042' }, status: 201,
     });
+    await request('/api/transfers/' + transfer.id + '/system-registration', { cookie: admin, method: 'PATCH', data: { registered: true } });
     const followup = await (await request('/api/follow-ups', {
       cookie: admin, data: { transferId: transfer.id, note: 'گرفتن تأیید' },
     })).json();
@@ -102,6 +103,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const shopSnapshot = await decodeFullBackup(shopFile, filePassword);
     assert.equal(shopSnapshot.tables, undefined);
     assert.deepEqual(shopSnapshot.transfers.map(row => row.id), [transfer.id]);
+    assert.equal(shopSnapshot.transfers[0].systemRegistered, 1);
     await restore(shopFile, { cookie: clerk, status: 403, scope: 'shop' });
     await restore(shopFile, { cookie: secondAdmin, status: 400, scope: 'shop' });
     await restore(Buffer.from('<html>backup</html>'), { cookie: admin, status: 400, scope: 'shop' });
@@ -117,6 +119,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const snapshot = await decodeFullBackup(file, filePassword);
     assert.equal(snapshot.tables.sessions, undefined);
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
+    assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
@@ -129,6 +132,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
+    for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
     const legacyFile = await encodeFullBackup(legacy, filePassword);
 
     await restore(file, { cookie: admin, status: 400, scope: 'shop' });
@@ -165,6 +169,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.deepEqual(contacts.map(contact => contact.name), ['مخاطب اصلی']);
     const transfers = await (await request('/api/transfers', { cookie: signedIn })).json();
     assert.equal(transfers[0].receipts[0].tracking_code, '00042');
+    assert.equal(transfers[0].system_registered, 1);
     const entries = await (await request('/api/follow-ups', { cookie: signedIn })).json();
     assert.equal(entries[0].note, 'گرفتن تأیید');
     assert.equal(entries[0].result, 'تأیید دریافت شد');
@@ -180,6 +185,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await restore(legacyFile, { cookie: legacyRoot });
     const legacyAdmin = await login('admin', adminPassword);
     assert.deepEqual(await (await request('/api/follow-ups', { cookie: legacyAdmin })).json(), []);
+    assert.equal((await (await request('/api/transfers', { cookie: legacyAdmin })).json())[0].system_registered, 0);
   } finally {
     server.kill();
     await exited;

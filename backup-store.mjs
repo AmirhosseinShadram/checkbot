@@ -66,13 +66,15 @@ export function validateBackup(data) {
     const transfer = record(source, legacy);
     unique('transfer', transfer);
     if (!Array.isArray(source.receipts) || ![0, 1].includes(source.baabroo) || ![0, 1].includes(source.heartClosed)) invalid();
+    const systemRegistered = source.systemRegistered === undefined ? 0 : source.systemRegistered;
+    if (![0, 1].includes(systemRegistered) || (systemRegistered && !source.receipts.length)) invalid();
     return {
       ...transfer,
       sender: text(source.sender, 100, true),
       recipient: text(source.recipient, 100, true),
       description: text(source.description, 250),
       baabroo: source.baabroo,
-      heartClosed: source.heartClosed,
+      heartClosed: source.heartClosed, systemRegistered,
       receipts: source.receipts.map(sourceReceipt => {
         const receipt = record(sourceReceipt, legacy);
         unique('receipt', receipt);
@@ -135,7 +137,10 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
     return saved.id;
   }
 
+  const setRegistration = db.prepare('UPDATE transfers SET system_registered = ? WHERE shop_id = ? AND id = ?');
   for (const transfer of transfers) {
+    const addedTransfers = counts.transfers.added;
+    const changedReceipts = counts.receipts.added + counts.receipts.restored;
     const parties = [transfer.sender, transfer.recipient, transfer.description].map(contactKey);
     const key = sourceKey(transfer, parties);
     const id = findOrImport('transfers', transfer, key, saved =>
@@ -153,6 +158,11 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
         && saved.note === receipt.note,
       () => insertReceipt.run(shop, id, receipt.amount, receipt.note, userId, receipt.created,
         receipt.trackingCode, receipt.key, receipt.author || null).lastInsertRowid);
+    }
+    if (counts.transfers.added > addedTransfers) {
+      setRegistration.run(transfer.systemRegistered, shop, id);
+    } else if (counts.receipts.added + counts.receipts.restored > changedReceipts) {
+      setRegistration.run(0, shop, id);
     }
   }
   return counts;

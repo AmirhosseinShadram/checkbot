@@ -39,6 +39,8 @@
   --excess-bg: #1d3831;
   --excess-line: #356053;
   --danger-text: #ffaba4;
+  --registered-line: #55b78a;
+  --registered-tint: #459c6826;
   --followup-tint: #e9868e36;
   --followup-line: #c977849c;
   --followup-text: #f0bcc1;
@@ -74,6 +76,8 @@
   --excess-bg: #e1f3e9;
   --excess-line: #94c2a8;
   --danger-text: #a02b26;
+  --registered-line: #368759;
+  --registered-tint: #52a86c1c;
   --followup-tint: #bd4b621e;
   --followup-line: #aa59638c;
   --followup-text: #873e4b;
@@ -479,11 +483,6 @@ input::placeholder { color: var(--muted); }
 button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"]) {
   border-color: var(--accent);
   background: var(--highlight);
-}
-.reaction.heart { padding-inline: 10px; font-family: inherit; font-size: .75rem; font-weight: 700; }
-.reaction.heart:is([aria-pressed="true"], [data-active="true"]) {
-  border-color: var(--danger-text);
-  color: var(--danger-text);
 }
 .add-transfer, .back {
   display: grid;
@@ -945,6 +944,33 @@ a.menu-row::after {
   border-color: var(--followup-line);
 }
 .report-transfer:focus-within { border-color: var(--highlight-line); }
+:is(.row, .original-message, .report-transfer, .daily-transfer, .followup-entry, .backup-screen-entry).is-system-registered {
+  border-color: var(--registered-line);
+  box-shadow: inset 0 0 0 1px var(--registered-line);
+}
+:is(.row, .original-message, .report-transfer, .daily-transfer, .followup-entry, .backup-screen-entry).is-system-registered:not(.is-followup-pending) {
+  background-image: linear-gradient(140deg, var(--registered-tint), transparent 85%);
+}
+.system-registered-label {
+  grid-column: 1 / -1;
+  justify-self: start;
+  color: var(--excess-text);
+  font-size: .75rem;
+  font-weight: 700;
+}
+.system-registration.outline {
+  align-self: flex-start;
+  margin-top: 12px;
+  min-height: 44px;
+  padding-inline: 16px;
+}
+.system-registration[aria-pressed="true"] {
+  border-color: var(--registered-line);
+  color: var(--excess-text);
+  background: var(--excess-bg);
+}
+.system-registration:disabled { cursor: default; }
+
 .report-transfer .report-transfer-link { display: block; min-width: 0; border: 0; border-radius: 12px 12px 0 0; }
 .report-transfer-link .transfer-message { gap: 5px 10px; text-align: start; }
 .report-transfer-link .transfer-message small { text-align: end; }

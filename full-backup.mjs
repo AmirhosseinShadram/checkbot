@@ -85,10 +85,12 @@ export function replaceWithFullBackup(db, snapshot) {
   const plan = tableNames.map(table => {
     // Backups before follow-ups were added have no rows for this table.
     const savedRows = table === 'transfer_followups' && !Object.hasOwn(snapshot.tables, table) ? [] : snapshot.tables[table];
-    const rows = table === 'transfer_followups' && Array.isArray(savedRows) ? savedRows.map(row => {
+    let rows = table === 'transfer_followups' && Array.isArray(savedRows) ? savedRows.map(row => {
       if (!row || Array.isArray(row) || typeof row !== 'object') return row;
       return { added_at: null, pending: row.result === null ? 1 : 0, ...row };
     }) : savedRows;
+    if (table === 'transfers' && Array.isArray(rows)) rows = rows.map(row =>
+      row && typeof row === 'object' && !Array.isArray(row) ? { system_registered: 0, ...row } : row);
     const columns = db.prepare(`PRAGMA table_info(${table})`).all();
     if (!Array.isArray(rows) || !columns.length) throw invalidBackup();
     for (const row of rows) {

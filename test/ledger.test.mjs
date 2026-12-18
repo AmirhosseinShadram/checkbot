@@ -121,6 +121,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.deepEqual(contactsAfterTransfer, [{ id: contact.id, name: 'علی ایرانی', accountingCode: '371' }]);
     const transferPath = '/api/transfers/' + id;
     const receipts = '/api/transfers/' + id + '/receipts';
+    const registration = transferPath + '/system-registration';
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true }, status: 400 });
+    await request(registration, { cookie, method: 'PATCH', data: { registered: 'true' }, status: 400 });
+
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, description: undefined } });
     assert.equal((await request('/api/transfers', { cookie })).body[0].description, transfer.description);
     await request(transferPath, { cookie, method: 'PATCH', data: { ...transfer, recipient: 'بدهکار تازه', description: '' } });
@@ -146,6 +150,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const fire = { target: 'transfer', id, emoji: 'fire', active: true };
     const heart = { target: 'receipt', id: receiptId, emoji: 'heart', active: true };
     for (const data of [fire, fire]) await request('/api/reactions', { cookie, data });
+    assert.equal((await request('/api/transfers', { cookie: admin.cookie })).body.find(row => row.id === id).heart_closed, 1);
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
+    assert.equal((await request('/api/transfers', { cookie: admin.cookie })).body.find(row => row.id === id).system_registered, 1);
+
     await request('/api/reactions', { cookie, data: heart, status: 400 });
     const transferHeart = { ...fire, emoji: 'heart' };
     await request('/api/reactions', { cookie, data: transferHeart });
@@ -174,14 +182,62 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/logout', { cookie: exportLogin.cookie, data: {} });
     assert.equal((await fetch(base + downloadPath)).status, 401);
 
+    const { body: existingFollowup } = await request('/api/follow-ups', {
+      cookie, data: { transferId: id, note: 'دلیل قبلی' },
+    });
+    const existingFollowupPath = '/api/follow-ups/' + existingFollowup.id;
+    await request(existingFollowupPath, { cookie, method: 'PATCH', data: { result: 'نتیجه قبلی' } });
+    const { body: beforeMigration } = await request('/api/follow-ups', { cookie });
     await stop();
     const legacy = new DatabaseSync(join(folder, 'test.sqlite'));
     try {
-      legacy.exec('PRAGMA user_version = 0');
+      legacy.exec(`
+        PRAGMA user_version = 0;
+        ALTER TABLE transfer_followups RENAME TO followups_new;
+        CREATE TABLE transfer_followups (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          transfer_id INTEGER NOT NULL UNIQUE REFERENCES transfers(id),
+          note TEXT NOT NULL CHECK(length(note) <= 500),
+          result TEXT CHECK(result IS NULL OR length(trim(result)) BETWEEN 1 AND 500),
+          pending INTEGER NOT NULL DEFAULT 1 CHECK(pending IN (0, 1) AND (pending = 1 OR result IS NOT NULL)),
+          added_at TEXT
+        );
+        INSERT INTO transfer_followups SELECT * FROM followups_new;
+        DROP TABLE followups_new;
+      `);
     } finally {
       legacy.close();
     }
     await start();
+    assert.deepEqual((await request('/api/follow-ups', { cookie })).body, beforeMigration);
+    await request(existingFollowupPath, { cookie, method: 'PATCH', data: { reopen: true } });
+    await request(existingFollowupPath, { cookie, method: 'PATCH', data: { result: '  ' } });
+    const { body: [completed] } = await request('/api/follow-ups', { cookie });
+    assert.equal(completed.transfer.followup_pending, 0);
+    assert.equal(completed.result, null);
+    assert.equal(completed.note, 'دلیل قبلی');
+    await request('/api/follow-ups', { cookie, data: { transferId: adminTransfer.id, note: 123 }, status: 400 });
+    const { body: blankFollowup } = await request('/api/follow-ups', {
+      cookie, data: { transferId: adminTransfer.id },
+    });
+    const blankPath = '/api/follow-ups/' + blankFollowup.id;
+    let { body: entries } = await request('/api/follow-ups', { cookie });
+    let blank = entries.find(entry => entry.id === blankFollowup.id);
+    assert.equal(blank.note, '');
+    assert.equal(blank.transfer.followup_pending, 1);
+    await request(blankPath, { cookie, method: 'PATCH', data: { result: 123 }, status: 400 });
+    await request(blankPath, { cookie, method: 'PATCH', data: { result: '' } });
+    await stop();
+    await start();
+    ({ body: entries } = await request('/api/follow-ups', { cookie }));
+    blank = entries.find(entry => entry.id === blankFollowup.id);
+    assert.equal(blank.result, null);
+    assert.equal(blank.transfer.followup_pending, 0);
+    await request(blankPath, { cookie, method: 'PATCH', data: { reopen: true } });
+    ({ body: entries } = await request('/api/follow-ups', { cookie }));
+    assert.equal(entries.find(entry => entry.id === blankFollowup.id).transfer.followup_pending, 1);
+    await request(blankPath, { cookie, method: 'DELETE', data: {} });
+    await request(existingFollowupPath, { cookie, method: 'DELETE', data: {} });
     const { body: persistedChat } = await request('/api/chat?after=' + sent.body.id, { cookie: admin.cookie });
     assert.deepEqual(persistedChat.messages.map(item => item.id), [reply.id]);
     assert.equal(persistedChat.unread, 0);
@@ -201,7 +257,8 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(first.receipts[1].note, '');
     assert.equal(first.receipts[0].tracking_code, '00042');
     assert.equal(first.receipts[1].tracking_code, '');
-    assert.deepEqual(first.reactions, []);
+    assert.deepEqual(first.reactions, ['fire']);
+    assert.equal(first.system_registered, 1);
     assert.equal(first.heart_closed, 1);
     assert.equal(first.receipts[0].reactions, undefined);
     const { body: [, reacted] } = await request('/api/transfers', { cookie });
@@ -212,22 +269,33 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const { body: [, unreacted] } = await request('/api/transfers', { cookie });
     assert.deepEqual(unreacted.reactions, []);
     assert.equal(unreacted.heart_closed, 0);
+    assert.equal(unreacted.system_registered, 1);
+    await request(registration, { cookie, method: 'PATCH', data: { registered: false } });
+    assert.equal((await request('/api/transfers', { cookie })).body.find(row => row.id === id).system_registered, 0);
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
+
     await request(receipts, { cookie: admin.cookie, data: { amount: '۱' }, status: 201 });
     const { body: [, withAdminReceipt] } = await request('/api/transfers', { cookie });
+    assert.equal(withAdminReceipt.system_registered, 0);
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
     const adminReceiptPath = '/api/receipts/' + withAdminReceipt.receipts.at(-1).id;
     assert.equal(withAdminReceipt.receipts.at(-1).canEdit, true);
     await request(adminReceiptPath, { cookie, method: 'PATCH', data: { amount: '۲' } });
     await request(adminReceiptPath, { cookie, method: 'PATCH', data: { amount: '۲' } });
     const { body: [, withEditedAdminReceipt] } = await request('/api/transfers', { cookie });
     assert.equal(withEditedAdminReceipt.receipts.at(-1).amount, '2000000000');
+    assert.equal(withEditedAdminReceipt.system_registered, 0);
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
     const receiptPath = '/api/receipts/' + receiptId;
     await request(receiptPath, { cookie, method: 'PATCH', data: { amount: '۵۰۱' } });
+    await request(registration, { cookie, method: 'PATCH', data: { registered: true } });
     await request(adminReceiptPath, { cookie, method: 'DELETE', data: {} });
     const { body: [, updated] } = await request('/api/transfers', { cookie });
     assert.equal(updated.receipts[0].amount, '501000000000');
     assert.equal(updated.receipts[0].note, 'فیش اول');
     assert.equal(updated.receipts[0].tracking_code, '00042');
     assert.equal(updated.receipts.length, 3);
+    assert.equal(updated.system_registered, 0);
     await request(receiptPath, { cookie, method: 'PATCH', data: { trackingCode: 'AB-003' } });
     const { body: [, withNewTrackingCode] } = await request('/api/transfers', { cookie });
     assert.equal(withNewTrackingCode.receipts[0].tracking_code, 'AB-003');
@@ -312,7 +380,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/transfers/' + original.id, { cookie: admin.cookie, method: 'DELETE', data: {} });
     assert.equal((await importArchive(archive)).body.transfers.restored, 1);
     const secondSource = {
-      ...original, id: 9876, key: 'a'.repeat(32), sender: 'طرف جدید',
+      ...original, id: 9876, key: 'a'.repeat(32), sender: 'طرف جدید', systemRegistered: 1,
       receipts: [{ ...originalReceipt, id: 8765, key: 'b'.repeat(32), trackingCode: '00007' }],
     };
     assert.deepEqual((await importArchive({ version: 1, transfers: [secondSource] })).body, {
@@ -328,6 +396,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(restoredLedger.length, ledgerAfterAccountDelete.length + 1);
     const loaded = restoredLedger.find(item => item.backup_key === secondSource.key);
     assert.equal(loaded.author, retained.author);
+    assert.equal(loaded.system_registered, 1);
     assert.equal(loaded.amount, retained.amount);
     assert.equal(loaded.receipts[0].amount, retained.receipts[0].amount);
     assert.equal(loaded.receipts[0].tracking_code, '00007');
