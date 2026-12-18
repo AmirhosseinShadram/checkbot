@@ -319,20 +319,23 @@
       <div id="backup-results" class="backup-results"></div>
     </main>
     <main id="daily" class="settings daily" hidden>
-      <header><h1>جمع روز</h1><time id="daily-date" class="daily-date" lang="en" dir="ltr"></time></header>
+      <header><h1>جمع روز</h1><span id="daily-date" class="daily-date"></span></header>
       <form id="daily-search-form" role="search" aria-label="جست‌وجو در جمع روز">
-        <label for="daily-search">جست‌وجو در جمع روز
-          <input id="daily-search" type="search" placeholder="اسم حساب یا نام طرف حواله" maxlength="250">
+        <label>شرح حواله (اسم حساب)
+          <input name="description" type="search" dir="auto" maxlength="250" aria-controls="daily-result-description">
         </label>
-        <fieldset class="daily-fields">
-          <legend>جست‌وجو بر اساس</legend>
-          <label><input type="checkbox" name="daily-field" value="description" checked> شرح حواله (اسم حساب)</label>
-          <label><input type="checkbox" name="daily-field" value="sender"> طرف اول (بستانکار)</label>
-          <label><input type="checkbox" name="daily-field" value="recipient"> طرف دوم (بدهکار)</label>
-        </fieldset>
+        <label>طرف اول (بستانکار)
+          <input name="sender" type="search" dir="auto" maxlength="100" aria-controls="daily-result-sender">
+        </label>
+        <label>طرف دوم (بدهکار)
+          <input name="recipient" type="search" dir="auto" maxlength="100" aria-controls="daily-result-recipient">
+        </label>
       </form>
-      <p id="daily-status" class="contact-empty" role="status" hidden></p>
-      <div id="daily-results" class="daily-results"></div>
+      <div id="daily-results" class="daily-results">
+        <div id="daily-result-description" class="daily-result"></div>
+        <div id="daily-result-sender" class="daily-result"></div>
+        <div id="daily-result-recipient" class="daily-result"></div>
+      </div>
     </main>
     <main id="reports" class="settings reports-page" hidden>
       <header><h1>گزارش حواله‌ها</h1></header>
@@ -349,6 +352,16 @@
       </div>
       <p id="report-date-status" class="user-empty" role="status" hidden></p>
       <div id="report-days" class="report-days"></div>
+    </main>
+    <main id="report-day" class="settings reports-page" hidden>
+      <a id="report-day-back" class="users-back" href="/section-5"><span aria-hidden="true">→</span> گزارش حواله‌ها</a>
+      <header class="report-day-heading">
+        <h1>حواله‌های روز</h1>
+        <span id="report-day-count" class="report-count"></span>
+        <div id="report-day-date" class="report-day-label"></div>
+      </header>
+      <p id="report-day-empty" class="user-empty" role="status" hidden></p>
+      <div id="report-day-results" class="report-day-results"></div>
     </main>
     <main id="app-order" class="app-order" hidden>
       <header class="order-header">

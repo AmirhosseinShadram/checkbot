@@ -49,6 +49,7 @@ const routes = new Map([
   ['/reports', 'daily'],
   ['/backup', 'backup'],
   ['/section-5', 'reports'],
+  ['/section-5/day', 'report-day'],
   ['/follow-ups', 'followups'],
   ['/settings', 'settings'],
   ['/settings/appearance', 'appearance-settings'],
@@ -69,6 +70,7 @@ const resultBackLabels = new Map([
   ['/reports', 'بازگشت به جمع روز'],
   ['/backup', 'بازگشت به نتایج جست‌وجو'],
   ['/section-5', 'بازگشت به گزارش'],
+  ['/section-5/day', 'بازگشت به گزارش روز'],
   ['/follow-ups', 'بازگشت به پیگیری‌ها'],
 ]);
 
@@ -78,7 +80,9 @@ function resultBackPath() {
 
 function pushWorkspaceEntry(url, resultPosition = null) {
   history.replaceState({ ...history.state, scrollY: window.scrollY, resultPosition }, '');
-  history.pushState(resultPosition ? { resultPath: workspacePath } : null, '', url);
+  const state = resultPosition ? { resultPath: workspacePath } : {};
+  if (workspacePath === '/section-5' && url.pathname === '/section-5/day') state.reportDayFromList = true;
+  history.pushState(state, '', url);
 }
 
 function money(value, grouped = true) {
@@ -274,10 +278,13 @@ function showLogin() {
   selected = null;
   $('#transfers').replaceChildren();
   $('#followups-list').replaceChildren();
-  $('#daily-results').replaceChildren();
+  for (const result of $('#daily-results').children) result.replaceChildren();
   $('#report-days').replaceChildren();
+  $('#report-day-results').replaceChildren();
+  $('#report-day-date').replaceChildren();
+  $('#report-day-count').textContent = '';
+  $('#report-day-empty').hidden = true;
   $('#daily-search-form').reset();
-  $('#daily-status').hidden = true;
   $('#system-backup-export-form').reset();
   $('#system-backup-restore-form').reset();
   $('#system-backup-download').hidden = true;
@@ -321,8 +328,8 @@ async function showWorkspace(user) {
   if (!superadmin && openChat && workspaceUser === user) chat.open();
 }
 
-function loadWorkspacePage(path, signal) {
-  switch (path) {
+function loadWorkspacePage(url, signal) {
+  switch (url.pathname) {
     case '/': return loadTransfers(signal);
     case '/shops': return loadShops(signal);
     case '/users': return workspaceUser.role === 'admin' && loadUsers(signal);
@@ -333,6 +340,7 @@ function loadWorkspacePage(path, signal) {
       })]);
     case '/reports': return loadDaily(signal);
     case '/section-5': return loadReports(signal);
+    case '/section-5/day': return loadReportDay(url.searchParams.get('date'), signal);
     case '/follow-ups': return loadFollowups(signal);
   }
 }
@@ -345,7 +353,7 @@ function showWorkspacePage(url, mode) {
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup'].includes(path);
-  const activePath = menuPage ? '/settings' : path === '/follow-ups' ? '/' : path;
+  const activePath = menuPage ? '/settings' : path === '/follow-ups' ? '/' : path === '/section-5/day' ? '/section-5' : path;
   for (const link of workspace.querySelectorAll('.nav-links a')) {
     if (link.pathname === activePath) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -416,7 +424,7 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
   const { signal } = controller;
   try {
     try {
-      await loadWorkspacePage(url.pathname, signal);
+      await loadWorkspacePage(url, signal);
     } catch (error) {
       if (signal.aborted) return;
       notify(error.message);
@@ -432,7 +440,7 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
 
 document.addEventListener('click', event => {
   if (reducedMotion.matches) return;
-  const control = event.target.closest('button:not(:disabled), .nav-links a, a.outline, summary');
+  const control = event.target.closest('button:not(:disabled), .nav-links a, a.outline, .report-day, summary');
   if (!control?.animate) return;
   requestAnimationFrame(() => {
     if (!control.isConnected) return;
@@ -894,12 +902,17 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
     const label = node('span', number.format(transfer.receipts.length) + ' فیش', 'report-receipt-count');
     summary.append(balance, label);
     const list = node('div', undefined, 'report-receipt-list');
-    list.append(datedEntries(transfer.receipts, receipt => {
-      const entry = node('div', undefined, 'receipt');
-      entry.append(receiptMessage(receipt));
-      return entry;
-    }, dayKey.format(new Date(transfer.created))));
+    const populate = () => {
+      if (!receipts.open || list.childElementCount) return;
+      list.append(datedEntries(transfer.receipts, receipt => {
+        const entry = node('div', undefined, 'receipt');
+        entry.append(receiptMessage(receipt));
+        return entry;
+      }, dayKey.format(new Date(transfer.created))));
+    };
     receipts.append(summary, list);
+    populate();
+    receipts.addEventListener('toggle', populate);
     result.append(receipts);
   } else {
     const footer = node('div', undefined, 'report-card-footer');
@@ -964,7 +977,7 @@ function dailyTotal(label, amount, style = 'daily-total') {
   return tile;
 }
 
-function dailyRole(field, query) {
+function dailyRole(field, query, term) {
   const labels = dailyFields[field];
   const today = [];
   const otherDays = [];
@@ -1003,7 +1016,9 @@ function dailyRole(field, query) {
   const heading = node('h2', labels.title);
   heading.id = 'daily-role-' + field;
   section.setAttribute('aria-labelledby', heading.id);
-  section.append(heading);
+  const header = node('header', undefined, 'daily-result-heading');
+  header.append(heading, node('bdi', term, 'daily-result-term'));
+  section.append(header);
   if (!today.length && !otherDays.length) {
     section.append(node('p', 'حواله یا فیشی مطابق جست‌وجو برای امروز پیدا نشد.', 'contact-empty'));
     return section;
@@ -1019,24 +1034,27 @@ function dailyRole(field, query) {
   summary.append(dailyTotal(labels.expected, expected), paidTile, dailyTotal(labels.remaining, remaining, 'balance-remaining'));
   if (shortage > 0n) summary.append(dailyTotal('کسری', shortage, 'balance-shortage'));
   if (excess > 0n) summary.append(dailyTotal('اضافه‌واریزی', excess, 'balance-excess'));
-  section.append(summary);
+  section.append(node('p', 'مبالغ به میلیون تومان', 'daily-unit'), summary);
   if (today.length) section.append(dailyTransferGroup('حواله‌های ثبت‌شده امروز', today, labels.receipt, false));
   if (otherDays.length) section.append(dailyTransferGroup(labels.prior, otherDays, labels.receipt, true));
   return section;
 }
 
-function renderDaily() {
-  const now = new Date();
+const dailySearchForm = $('#daily-search-form');
+const dailySearchFields = [...dailySearchForm.querySelectorAll('input[type="search"]')];
+
+function renderDailyField(input) {
+  const output = document.getElementById(input.getAttribute('aria-controls'));
+  const term = input.value.trim();
+  const query = contactKey(normalizeDigits(term));
+  if (query) output.replaceChildren(dailyRole(input.name, query, term));
+  else output.replaceChildren();
+}
+
+function renderDaily(now = new Date()) {
   shownDay = dayKey.format(now);
-  $('#daily-date').dateTime = shownDay;
-  $('#daily-date').textContent = dayLabel.format(now);
-  $('#daily-date').title = fullDate.format(now);
-  const search = contactKey(normalizeDigits($('#daily-search').value));
-  const fields = [...document.querySelectorAll('#daily-search-form input[name="daily-field"]:checked')];
-  const status = $('#daily-status');
-  status.textContent = search && fields.length === 0 ? 'دست‌کم یک گزینه برای جست‌وجو تیک بزنید.' : '';
-  status.hidden = !status.textContent;
-  $('#daily-results').replaceChildren(...(search ? fields.map(field => dailyRole(field.value, search)) : []));
+  $('#daily-date').replaceChildren(pairedDates(now, dayLabel));
+  for (const input of dailySearchFields) renderDailyField(input);
 }
 
 async function loadDaily(signal) {
@@ -1047,8 +1065,6 @@ async function loadDaily(signal) {
 async function loadReports(signal) {
   const entries = await getPageData('transfers', signal);
   const report = $('#report-days');
-  const openDays = new Set([...report.querySelectorAll('.report-day[open]')].map(day => day.dataset.day));
-  const openReceipts = new Set([...report.querySelectorAll('.report-receipts[open]')].map(group => group.dataset.transferId));
   const days = new Map();
   for (const entry of entries) {
     const key = dayKey.format(new Date(entry.created));
@@ -1058,28 +1074,39 @@ async function loadReports(signal) {
   const orderedDays = [...days].toSorted(([first], [second]) => second.localeCompare(first));
   report.replaceChildren(...orderedDays.map(([key, dayTransfers]) => {
     const day = new Date(dayTransfers[0].created);
-    const section = node('details', undefined, 'report-day');
-    section.dataset.day = key;
-    const header = node('summary');
+    const link = node('a', undefined, 'report-day');
+    link.dataset.day = key;
+    link.href = '/section-5/day?date=' + encodeURIComponent(key);
     const dateLabel = node('span', undefined, 'report-day-label');
     dateLabel.append(node('strong', weekday.format(day)), pairedDates(day, fullDate));
     const count = node('span', undefined, 'report-count');
     count.dir = 'rtl';
     count.append(node('bdi', number.format(dayTransfers.length)), ' حواله');
-    header.append(dateLabel, count);
-    const list = node('div', undefined, 'report-day-results');
-    section.append(header, list);
-    const populate = () => {
-      if (!section.open || list.children.length) return;
-      list.append(datedEntries(dayTransfers,
-        transfer => reportTransferWithReceipts(transfer, openReceipts.has(String(transfer.id))), key));
-    };
-    section.open = openDays.has(key);
-    populate();
-    section.addEventListener('toggle', populate);
-    return section;
+    const arrow = node('span', '‹', 'report-day-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    link.append(dateLabel, count, arrow);
+    return link;
   }));
   filterReportDays();
+}
+
+async function loadReportDay(day, signal) {
+  const entries = await getPageData('transfers', signal);
+  const list = $('#report-day-results');
+  const openReceipts = new Set([...list.querySelectorAll('.report-receipts[open]')].map(group => group.dataset.transferId));
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(day ?? '') ? new Date(day + 'T12:00:00Z') : null;
+  const validDay = parsed && Number.isFinite(parsed.getTime()) && dayKey.format(parsed) === day;
+  const dayTransfers = validDay ? entries.filter(entry => dayKey.format(new Date(entry.created)) === day) : [];
+  const date = $('#report-day-date');
+  date.replaceChildren();
+  if (validDay) date.append(node('strong', weekday.format(parsed)), pairedDates(parsed, fullDate));
+  $('#report-day-count').textContent = number.format(dayTransfers.length) + ' حواله';
+  $('#report-day-count').hidden = !validDay;
+  const empty = $('#report-day-empty');
+  empty.textContent = validDay ? 'برای این روز حواله‌ای ثبت نشده است.' : 'تاریخ انتخاب‌شده معتبر نیست.';
+  empty.hidden = dayTransfers.length > 0;
+  list.replaceChildren(datedEntries(dayTransfers,
+    transfer => reportTransferWithReceipts(transfer, openReceipts.has(String(transfer.id))), day));
 }
 
 function filterReportDays() {
@@ -1867,8 +1894,14 @@ userDialog.addEventListener('close', () => {
   userPassword.type = 'password';
   passwordToggle.textContent = 'نمایش رمز';
 });
-$('#daily-search-form').addEventListener('input', renderDaily);
-$('#daily-search-form').addEventListener('submit', event => event.preventDefault());
+for (const input of dailySearchFields) {
+  input.addEventListener('input', () => {
+    const now = new Date();
+    if (dayKey.format(now) !== shownDay) renderDaily(now);
+    else renderDailyField(input);
+  });
+}
+dailySearchForm.addEventListener('submit', event => event.preventDefault());
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
@@ -1882,6 +1915,11 @@ const reportCalendar = setupSolarCalendar({
     if (field.closest('#backup')) backup.render();
     else filterReportDays();
   },
+});
+$('#report-day-back').addEventListener('click', event => {
+  if (!history.state?.reportDayFromList || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  history.back();
 });
 $('#report-date-clear').addEventListener('click', () => {
   reportCalendar.clear($('#reports'));
