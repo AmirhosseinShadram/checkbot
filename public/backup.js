@@ -29,7 +29,7 @@ time,bdi{font-variant-numeric:tabular-nums}
 .day h2{display:inline;font-size:.95rem}
 .day > summary:hover,.receipts > summary:hover{color:#14526a}
 .transfer-card{margin-bottom:14px;border:1px solid #ccdbe3;border-radius:16px;background:#fff;overflow-wrap:anywhere;box-shadow:0 4px 14px #213f4f0d}
-.transfer-card.is-followup-pending{border-color:#d4a3aa;background:linear-gradient(140deg,#f9e9eb,#fff 85%)}
+.transfer-card.is-followup-pending{border-color:#c78891;background:linear-gradient(140deg,#f6dce0,#fff 85%)}
 .followup-status{margin-bottom:6px;color:#873e4b;font-size:.85rem;font-weight:700}
 .transfer-body,.receipts{padding:14px clamp(12px,3vw,21px)}
 .transfer-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(7.5rem,auto);align-items:start;gap:10px 16px}
@@ -212,7 +212,9 @@ export function createBackup({
   }
 
   function render() {
-    const filters = Object.fromEntries(inputs.map(input => [input.name, input.value.trim()]));
+    const filters = Object.fromEntries(inputs.map(input => [
+      input.name, input.type === 'checkbox' ? input.checked : input.value.trim(),
+    ]));
     const start = from.dataset.day || '';
     const end = to.dataset.day || '';
     const sender = partyFilter('sender', filters.sender);
@@ -225,7 +227,7 @@ export function createBackup({
     const invalidTransfer = transferAmount === null;
     const invalidReceipt = receiptAmount === null;
     const receiptFilter = Boolean(receiptDescription) || receiptAmount !== undefined;
-    const hasFilter = Boolean(start || end || sender.term || recipient.term || description || receiptFilter
+    const hasFilter = Boolean(start || end || sender.term || recipient.term || description || filters.pendingOnly || receiptFilter
       || transferAmount !== undefined);
     from.setAttribute('aria-invalid', String(reversed));
     to.setAttribute('aria-invalid', String(reversed));
@@ -253,6 +255,7 @@ export function createBackup({
       return;
     }
     for (const transfer of transfers) {
+      if (filters.pendingOnly && !transfer.followup_pending) continue;
       const day = dayKey.format(new Date(transfer.created));
       if ((start && day < start) || (end && day > end)) continue;
       if (!sender.matches(transfer.sender) || !recipient.matches(transfer.recipient)
@@ -450,7 +453,8 @@ export function createBackup({
   for (const input of inputs) input.addEventListener('input', render);
   function clear() {
     for (const input of inputs) {
-      input.value = '';
+      if (input.type === 'checkbox') input.checked = false;
+      else input.value = '';
       delete input.dataset.selectedContact;
     }
     render();

@@ -39,8 +39,8 @@
   --excess-bg: #1d3831;
   --excess-line: #356053;
   --danger-text: #ffaba4;
-  --followup-tint: #e3939720;
-  --followup-line: #b66f7980;
+  --followup-tint: #e9868e36;
+  --followup-line: #c977849c;
   --followup-text: #f0bcc1;
   --shadow: #0b141f4d;
   --nav-width: 218px;
@@ -74,8 +74,8 @@
   --excess-bg: #e1f3e9;
   --excess-line: #94c2a8;
   --danger-text: #a02b26;
-  --followup-tint: #bd4b6210;
-  --followup-line: #aa59636b;
+  --followup-tint: #bd4b621e;
+  --followup-line: #aa59638c;
   --followup-text: #873e4b;
   --shadow: #243a4c29;
 }
@@ -808,6 +808,19 @@ a.menu-row::after {
 .backup-filter-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .backup-filter-fields label, .backup-filter-fields .report-date-field { gap: 5px; }
 .backup-filters input { width: 100%; min-width: 0; min-height: 40px; }
+.backup-filter-fields .backup-pending-filter {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.backup-pending-filter:has(input:checked) { background: var(--followup-tint); border-color: var(--followup-line); }
+.backup-pending-filter input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 .backup-party-field { position: relative; min-width: 0; }
 @media (min-width: 800px) {
   .backup-filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
