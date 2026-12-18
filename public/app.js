@@ -2,7 +2,7 @@ import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
-import { dailyReceipts } from './daily-receipts.js';
+import { dailyReceipts, tomanAmount } from './daily-receipts.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -410,7 +410,7 @@ function showWorkspacePage(url, mode) {
     const position = mode === 'pop' ? history.state?.resultPosition : null;
     const result = position && screen.querySelector(path === '/'
       ? `[data-transfer="${position.transferId}"] .thread-link`
-      : `[data-result-transfer="${position.transferId}"]`);
+      : `[data-result-transfer="${position.transferId}"]` + (position.receiptId ? `[data-result-receipt="${position.receiptId}"]` : ''));
     if (position) {
       const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
       window.scrollTo(0, top);
@@ -472,7 +472,7 @@ workspace.addEventListener('click', event => {
   if (url.href === location.href && workspacePath === url.pathname && selected === null && !navigation) return;
   const transferId = Number(link.dataset.resultTransfer);
   const resultPosition = resultBackLabels.has(workspacePath) && Number.isSafeInteger(transferId) && transferId > 0
-    ? { transferId, offset: link.getBoundingClientRect().top, scrollY: window.scrollY }
+    ? { transferId, receiptId: Number(link.dataset.resultReceipt) || null, offset: link.getBoundingClientRect().top, scrollY: window.scrollY }
     : null;
   navigateWorkspace(url, 'push', resultPosition);
 });
@@ -919,74 +919,98 @@ function reportTransferWithReceipts(transfer, receiptsOpen) {
 }
 
 const dailyFields = {
-  description: { title: 'شرح حواله (اسم حساب)', paid: 'جمع دریافتی امروز' },
-  sender: { title: 'طرف اول (بستانکار)', paid: 'جمع واریزی امروز بستانکار' },
-  recipient: { title: 'طرف دوم (بدهکار)', paid: 'جمع پرداختی امروز به مشتری' },
+  description: 'اسم حساب',
+  sender: 'بستانکار',
+  recipient: 'بدهکار',
 };
 
-function dailyReceiptGroup({ transfer, receipts, subtotal }) {
-  const link = node('a', undefined, 'daily-transfer daily-receipt-group');
+async function copyDailyTotal(total) {
+  const value = tomanAmount(total, { localized: false });
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const previous = document.activeElement;
+    const field = node('textarea');
+    field.value = value;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0;pointer-events:none';
+    document.body.append(field);
+    let copied = false;
+    try {
+      field.select();
+      field.setSelectionRange(0, value.length);
+      copied = document.execCommand('copy');
+    } catch { /* Clipboard may be blocked by the browser. */ }
+    finally {
+      field.remove();
+      previous?.focus({ preventScroll: true });
+    }
+    if (!copied) {
+      notify('کپی مبلغ امکان‌پذیر نبود.');
+      return;
+    }
+  }
+  notify('مبلغ به تومان کپی شد.');
+}
+
+function dailyReceiptRow({ transfer, receipt }, field, exact) {
+  const link = node('a', undefined, 'daily-transfer daily-receipt-row');
   link.href = '/?transfer=' + transfer.id;
   link.dataset.resultTransfer = transfer.id;
+  link.dataset.resultReceipt = receipt.id;
   link.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
   link.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
+  link.title = ['باز کردن حواله', transfer.followup_pending && 'بلاتکلیف',
+    transfer.system_registered && 'ثبت‌شده در سیستم'].filter(Boolean).join(' — ');
 
-  const heading = node('div', undefined, 'daily-receipt-heading');
-  const parties = node('strong');
-  parties.dir = 'auto';
-  parties.append(transfer.sender, ' به ');
-  if (transfer.description) parties.append('(', transfer.description, ') ');
-  parties.append(transfer.recipient);
-  heading.append(parties);
-  const date = node('div', undefined, 'daily-transfer-date');
-  date.append(node('span', 'تاریخ حواله'), pairedDates(new Date(transfer.created), fullDate));
-  heading.append(date);
-
-  if (transfer.followup_pending) heading.append(node('span', 'بلاتکلیف', 'balance-badge followup-pending-tag'));
-  if (transfer.system_registered) heading.append(node('span', '✓ ثبت‌شده در سیستم', 'system-registered-label'));
-  link.append(heading);
-
-  const items = node('div', undefined, 'daily-receipt-list');
-  for (const receipt of receipts) {
-    const row = node('div', undefined, 'daily-receipt-row');
-    row.append(receiptMessage(receipt));
-    items.append(row);
-  }
-  link.append(items);
-  if (receipts.length > 1) {
-    const footer = node('div', undefined, 'daily-receipt-subtotal');
-    footer.append(node('span', 'جمع فیش‌های امروز این حواله'), node('bdi', money(subtotal)));
-    link.append(footer);
-  }
+  const info = node('div', undefined, 'daily-receipt-info');
+  const parties = field === 'sender' && exact ? 'به ' + transfer.recipient
+    : field === 'recipient' && exact ? 'از ' + transfer.sender
+    : transfer.sender + ' به ' + transfer.recipient;
+  info.append(node('strong', parties));
+  const clock = node('time', 'ساعت ' + time.format(new Date(receipt.created)));
+  clock.dateTime = receipt.created;
+  info.append(clock);
+  const amount = node('div', undefined, 'daily-receipt-amount');
+  amount.append(node('bdi', tomanAmount(receipt.amount)));
+  const arrow = node('span', '‹', 'daily-receipt-arrow');
+  arrow.setAttribute('aria-hidden', 'true');
+  link.append(info, amount, arrow);
   return link;
 }
 
 function dailyRole(field, query, term, exact = false) {
-  const labels = dailyFields[field];
-  const { groups, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay, { exact });
+  const { rows, total, count } = dailyReceipts(dailyTransfers, field, query, shownDay, { exact });
   const section = node('section', undefined, 'daily-role');
   section.dataset.dailyRole = field;
-  const heading = node('h2', labels.title);
+  const heading = node('h2', term);
   heading.id = 'daily-role-' + field;
+  heading.dir = 'auto';
   section.setAttribute('aria-labelledby', heading.id);
   const header = node('header', undefined, 'daily-result-heading');
-  header.append(heading, node('bdi', term, 'daily-result-term'));
+  header.append(heading, node('span', dailyFields[field], 'daily-result-term'));
   section.append(header);
   if (!count) {
-    section.append(node('p', 'فیشی مطابق جست‌وجو برای امروز پیدا نشد.', 'contact-empty'));
+    section.append(node('p', 'برای امروز فیشی پیدا نشد.', 'contact-empty'));
     return section;
   }
 
   const summary = node('div', undefined, 'daily-summary');
+  summary.append(node('span', 'جمع فیش‌های امروز', 'daily-summary-label'));
   const paidTile = node('div', undefined, 'daily-total');
-  paidTile.append(node('span', labels.paid), node('bdi', money(total)), node('small', 'میلیون تومان'));
-  const countTile = node('div', undefined, 'daily-total');
-  countTile.append(node('span', 'تعداد فیش‌های امروز'), node('bdi', number.format(count)));
-  summary.append(paidTile, countTile);
+  paidTile.append(node('bdi', tomanAmount(total)), node('span', 'تومان', 'daily-unit'));
+  const meta = node('div', undefined, 'daily-summary-meta');
+  const copy = node('button', 'کپی مبلغ', 'outline daily-copy');
+  copy.type = 'button';
+  copy.addEventListener('click', () => copyDailyTotal(total));
+  meta.append(node('span', number.format(count) + ' فیش', 'daily-count'), copy);
+  summary.append(paidTile, meta);
   section.append(summary);
+  const listHeader = node('div', undefined, 'daily-list-heading');
+  listHeader.append(node('span', 'فیش‌های امروز'), node('span', 'مبلغ (تومان)'));
   const list = node('div', undefined, 'daily-group');
-  for (const group of groups) list.append(dailyReceiptGroup(group));
-  section.append(list);
+  for (const row of rows) list.append(dailyReceiptRow(row, field, exact));
+  section.append(listHeader, list);
   return section;
 }
 

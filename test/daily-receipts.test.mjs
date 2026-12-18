@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyReceipts } from '../public/daily-receipts.js';
+import { dailyReceipts, tomanAmount } from '../public/daily-receipts.js';
 
 test('daily total counts only receipts registered on the Tehran date, regardless of transfer date', () => {
   const transfer = (id, created, receipts, sender = 'علی') => ({
@@ -21,12 +21,11 @@ test('daily total counts only receipts registered on the Tehran date, regardless
   const result = dailyReceipts(data, 'sender', 'علی', '2026-12-18');
   assert.equal(result.total, 7000000005500000001n);
   assert.equal(result.count, 3);
-  assert.deepEqual(result.groups.map(group => group.transfer.id), [10, 11]);
-  assert.deepEqual(result.groups[0].receipts.map(row => row.id), [2, 3]);
-  assert.equal(result.groups[0].subtotal, 5500000001n);
+  assert.deepEqual(result.rows.map(row => row.transfer.id), [10, 10, 11]);
+  assert.deepEqual(result.rows.map(row => row.receipt.id), [2, 3, 4]);
   assert.equal(dailyReceipts(data, 'description', 'حساب', '2026-12-18').count, 4);
   assert.equal(dailyReceipts(data, 'recipient', 'رضا', '2026-12-18').count, 4);
-  assert.deepEqual(dailyReceipts(data, 'sender', 'نام ناموجود', '2026-12-18'), { groups: [], total: 0n, count: 0 });
+  assert.deepEqual(dailyReceipts(data, 'sender', 'نام ناموجود', '2026-12-18'), { rows: [], total: 0n, count: 0 });
   assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-17').total, 1000000000n);
   assert.equal(dailyReceipts(data, 'sender', 'علی', '2026-12-19').total, 8000000000n);
 });
@@ -39,4 +38,25 @@ test('a contact selected from the list matches the exact normalized name, while 
   ];
   assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18').total, 3000000000n);
   assert.equal(dailyReceipts(entries, 'sender', 'علی کریمی', '2026-12-18', { exact: true }).total, 1000000000n);
+});
+
+
+test('receipts are sorted individually across different transfers with stable id tie breaks', () => {
+  const receipt = (id, hour) => ({ id, created: '2026-12-18T' + hour + ':00:00.000Z', amount: '1000000000' });
+  const result = dailyReceipts([
+    { id: 1, sender: 'علی', receipts: [receipt(12, '12'), receipt(10, '09')] },
+    { id: 2, sender: 'علی', receipts: [receipt(11, '10'), receipt(13, '12')] },
+  ], 'sender', 'علی', '2026-12-18');
+  assert.deepEqual(result.rows.map(row => row.receipt.id), [10, 11, 12, 13]);
+  assert.deepEqual(result.rows.map(row => row.transfer.id), [1, 2, 1, 2]);
+  assert.equal(result.total, 4000000000n);
+});
+
+test('full toman display and clipboard value preserve exact large and fractional amounts', () => {
+  assert.equal(tomanAmount(850000000000n), '۸۵۰٬۰۰۰٬۰۰۰');
+  assert.equal(tomanAmount(850000000000n, { localized: false }), '850000000');
+  assert.equal(tomanAmount(7000000005500000001n, { localized: false }), '7000000005500000.001');
+  assert.equal(tomanAmount(3000000001n), '۳٬۰۰۰٬۰۰۰٫۰۰۱');
+  assert.equal(tomanAmount(-1001n, { localized: false }), '-1.001');
+  assert.equal(tomanAmount(0n), '۰');
 });
