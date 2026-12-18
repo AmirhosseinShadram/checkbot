@@ -598,9 +598,12 @@ function dateDivider(created) {
   return line;
 }
 
+function byRegistration(first, second) {
+  return first.created.localeCompare(second.created) || first.id - second.id;
+}
+
 function datedEntries(entries, render, currentDay) {
-  const ordered = entries.toSorted((first, second) =>
-    first.created.localeCompare(second.created) || first.id - second.id);
+  const ordered = entries.toSorted(byRegistration);
   const fragment = document.createDocumentFragment();
   for (const entry of ordered) {
     const day = dayKey.format(new Date(entry.created));
@@ -1079,6 +1082,45 @@ function receiptMessage(receipt, { highlightAmount, highlightTracking } = {}) {
   return message;
 }
 
+const receiptSort = $('#receipt-sort');
+
+function receiptThread(transfer) {
+  const thread = node('div', undefined, 'receipt-thread');
+  const byAmount = receiptSort.value !== 'date';
+  const row = receipt => {
+    const entry = node('div', undefined, 'receipt');
+    entry.dataset.receipt = receipt.id;
+    if (receipt.canEdit) {
+      entry.tabIndex = 0;
+      entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+    }
+    entry.append(receiptMessage(receipt));
+    if (byAmount) {
+      const date = node('div', undefined, 'receipt-date');
+      date.append(pairedDates(new Date(receipt.created), dayLabel));
+      entry.append(date);
+    }
+    return entry;
+  };
+  if (byAmount) {
+    const direction = receiptSort.value === 'amount-asc' ? 1 : -1;
+    const sorted = transfer.receipts.toSorted((first, second) => {
+      const difference = BigInt(first.amount) - BigInt(second.amount);
+      if (difference === 0n) return byRegistration(first, second);
+      return difference < 0n ? -direction : direction;
+    });
+    thread.append(...sorted.map(row));
+  } else {
+    thread.append(datedEntries(transfer.receipts, row, dayKey.format(new Date(transfer.created))));
+  }
+  return thread;
+}
+
+receiptSort.addEventListener('change', () => {
+  const transfer = transfers.find(item => item.id === selected);
+  if (transfer) $('#conversation .receipt-thread')?.replaceWith(receiptThread(transfer));
+});
+
 function renderDetail() {
   if (workspacePath !== '/') return;
   const transfer = transfers.find(item => item.id === selected);
@@ -1090,17 +1132,9 @@ function renderDetail() {
     conversation.replaceChildren();
     return;
   }
-  const receipts = node('div', undefined, 'receipt-thread');
-  receipts.append(datedEntries(transfer.receipts, receipt => {
-    const entry = node('div', undefined, 'receipt');
-    entry.dataset.receipt = receipt.id;
-    if (receipt.canEdit) {
-      entry.tabIndex = 0;
-      entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
-    }
-    entry.append(receiptMessage(receipt));
-    return entry;
-  }, dayKey.format(new Date(transfer.created))));
+  $('#receipt-sort-control').hidden = transfer.receipts.length < 2;
+  const existingForm = conversation.querySelector('.receipt-form');
+  if (existingForm?.dataset.transferId !== String(transfer.id)) receiptSort.value = 'date';
   const preview = transferPreview(transfer);
   if (transfer.canEdit) {
     const card = preview.querySelector('.original-message');
@@ -1108,8 +1142,7 @@ function renderDetail() {
     card.tabIndex = 0;
     card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
   }
-  const messages = [dateDivider(transfer.created), preview, receipts];
-  const existingForm = conversation.querySelector('.receipt-form');
+  const messages = [dateDivider(transfer.created), preview, receiptThread(transfer)];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
       if (child !== existingForm) child.remove();
@@ -1173,7 +1206,7 @@ const mobileReceiptView = window.matchMedia('(max-width: 680px), (max-width: 100
 let receiptViewportFrame;
 
 function revealLatestReceipt() {
-  if (!mobileReceiptView.matches || receiptDetail.hidden) return;
+  if (!mobileReceiptView.matches || receiptDetail.hidden || receiptSort.value !== 'date') return;
   const receipt = receiptDetail.querySelector('.receipt-thread > [data-receipt]:last-child');
   const form = receiptDetail.querySelector('.receipt-form');
   if (!receipt || !form) return;

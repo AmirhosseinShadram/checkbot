@@ -129,6 +129,14 @@
         <button id="back-to-ledger" class="back" type="button" aria-label="بازگشت به حواله‌ها">←</button>
         <h1>فیش‌های حواله</h1>
       </header>
+      <label id="receipt-sort-control" class="receipt-sort" hidden>
+        ترتیب فیش‌ها
+        <select id="receipt-sort">
+          <option value="date">زمان ثبت</option>
+          <option value="amount-asc">مبلغ از کم به زیاد</option>
+          <option value="amount-desc">مبلغ از زیاد به کم</option>
+        </select>
+      </label>
       <div id="conversation"></div>
     </main>
     <main id="shops" class="settings user-management" hidden>

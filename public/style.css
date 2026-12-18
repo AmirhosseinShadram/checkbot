@@ -468,6 +468,25 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   background: var(--surface);
 }
 .thread-header h1 { font-size: 0.9375rem; }
+.receipt-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px var(--page-gutter) 0;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.receipt-sort select {
+  min-height: 44px;
+  max-width: 100%;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bubble);
+  color: var(--text);
+  font: inherit;
+}
 #conversation {
   display: flex;
   flex-direction: column;
@@ -491,6 +510,7 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   align-items: end;
   gap: 14px;
 }
+.receipt-date { display: block; margin-top: 4px; font-size: .7rem; }
 .receipt[tabindex="0"] { cursor: context-menu; }
 .receipt strong { font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
 .receipt p { direction: rtl; }
