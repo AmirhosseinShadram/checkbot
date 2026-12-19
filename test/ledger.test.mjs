@@ -479,6 +479,32 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(allRegistered.system_registered, 1);
     assert.deepEqual(allRegistered.receipts.map(row => row.system_registered), [1, 1, 1]);
 
+    // A new receipt leaves the old checkpoint intact; batch deletion of
+    // selected receipts is atomic and invalidates from the first registered deletion.
+    const extraReceipt = (await request(partialPath + '/receipts', {
+      cookie: admin.cookie, data: { amount: '۲' }, status: 201,
+    })).body;
+    const beforeBatch = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(beforeBatch.receipts.map(row => row.system_registered), [1, 1, 1, 0]);
+    assert.equal(beforeBatch.system_registered, 0);
+    const batch = partialPath + '/receipts/delete';
+    const ids = beforeBatch.receipts.map(row => row.id);
+    assert.equal(ids.at(-1), extraReceipt.id);
+    await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[1], 999999999] }, status: 409 });
+    await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[1], originalReceipt.id] }, status: 409 });
+    await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[1], ids[1]] }, status: 400 });
+    assert.deepEqual((await request(partialPath, { cookie: admin.cookie })).body.receipts.map(row => row.id), ids);
+    const batchResult = await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[1], ids[3]] } });
+    assert.equal(batchResult.body.deleted, 2);
+    const afterBatch = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(afterBatch.receipts.map(row => row.id), [ids[0], ids[2]]);
+    assert.deepEqual(afterBatch.receipts.map(row => row.system_registered), [1, 0]);
+    assert.equal(afterBatch.system_registered, 0);
+    await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[0], ids[1]] }, status: 409 });
+    assert.deepEqual((await request(partialPath, { cookie: admin.cookie })).body.receipts.map(row => row.id), [ids[0], ids[2]]);
+    await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[0], ids[2]] } });
+    assert.equal((await request(partialPath, { cookie: admin.cookie })).body.receipts.length, 0);
+
     await importArchive({ version: 1, transfers: [{ ...partialSource, key: '0'.repeat(32), systemRegistered: 1 }] }, 400);
 
   } finally {

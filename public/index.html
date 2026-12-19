@@ -132,7 +132,7 @@
           <button id="ledger-filter-clear" class="outline" type="button" hidden>پاک‌کردن فیلترها</button>
         </div>
       </details>
-      <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله">+</button>
+      <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله (Ctrl)">+</button>
     </main>
     <main id="followups" class="settings" aria-labelledby="followups-title" hidden>
       <a class="users-back back-control" href="/"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg><span dir="rtl">حواله‌ها</span></a>
@@ -159,6 +159,15 @@
           <option value="amount-desc">مبلغ از زیاد به کم</option>
         </select>
       </label>
+      <div id="receipt-selection-toolbar" class="receipt-selection-toolbar" hidden>
+        <button id="receipt-select-mode" class="outline" type="button">انتخاب فیش‌ها</button>
+        <div id="receipt-selection-actions" hidden>
+          <button id="receipt-select-all" class="outline" type="button">انتخاب همه</button>
+          <span id="receipt-selection-count" role="status"></span>
+          <button id="receipt-delete-selected" class="danger" type="button" disabled>حذف انتخاب‌شده‌ها</button>
+          <button id="receipt-selection-cancel" class="outline" type="button">انصراف</button>
+        </div>
+      </div>
       <div id="conversation"></div>
     </main>
     <main id="shops" class="settings user-management" hidden>

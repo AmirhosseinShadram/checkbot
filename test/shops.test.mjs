@@ -120,6 +120,7 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('transfers/' + transfer.id, foreign.cookie, mutate('PATCH'));
     await api('transfers/' + transfer.id + '/receipts', two, { data: { amount: '6' }, status: 404 });
     await api('receipts/' + receipt.id, two, mutate('DELETE'));
+    await api('transfers/' + transfer.id + '/receipts/delete', two, { data: { receiptIds: [receipt.id] }, status: 404 });
     await api('receipts/' + receipt.id, two, mutate('PATCH'));
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'heart', active: true }, status: 404 });
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'fire', active: true }, status: 404 });

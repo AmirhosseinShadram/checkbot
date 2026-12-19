@@ -31,6 +31,8 @@ const ledgerFilters = new Set();
 let editing = null;
 let editingReceipt = null;
 let deleting = null;
+let receiptSelectionTransfer = null;
+const receiptSelectionIds = new Set();
 let menuRow = null;
 let press = null;
 let suppressClickUntil = 0;
@@ -248,6 +250,7 @@ function bindForm(form, save, refresh) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const button = form.querySelector('button[type="submit"], button:not([type])');
+    if (button.disabled) return;
     button.disabled = true;
     error.hidden = true;
     try {
@@ -283,6 +286,7 @@ function showLogin() {
   $('#login').hidden = false;
   $('#login-form').querySelector('input').focus();
   transfers = [];
+  resetReceiptSelection();
   ledgerFilters.clear();
   $('#ledger-filter').open = false;
   dailyTransfers = [];
@@ -403,6 +407,7 @@ function showWorkspacePage(url, mode) {
     renderDetail();
   } else {
     selected = null;
+    resetReceiptSelection();
     $('#conversation').replaceChildren();
     updateReceiptKeyboardInset();
   }
@@ -1414,6 +1419,21 @@ function receiptThread(transfer) {
       entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
     }
     entry.append(receiptMessage(receipt));
+    if (receipt.canEdit && receiptSelectionTransfer === transfer.id) {
+      const checkbox = node('input', undefined, 'receipt-select-checkbox');
+      checkbox.type = 'checkbox';
+      checkbox.checked = receiptSelectionIds.has(receipt.id);
+      checkbox.setAttribute('aria-label', 'انتخاب فیش ' + money(receipt.amount));
+      entry.tabIndex = -1;
+      entry.removeAttribute('aria-keyshortcuts');
+      entry.classList.add('receipt-selectable');
+      entry.classList.toggle('receipt-selected', checkbox.checked);
+      entry.append(checkbox);
+      checkbox.addEventListener('change', () => toggleReceiptSelection(receipt.id, checkbox.checked));
+      entry.addEventListener('click', event => {
+        if (event.target !== checkbox) toggleReceiptSelection(receipt.id, !receiptSelectionIds.has(receipt.id));
+      });
+    }
     if (individual && receipt.system_registered) {
       entry.append(node('span', '✓ ثبت‌شده در سیستم', 'receipt-registration-label'));
     }
@@ -1435,7 +1455,7 @@ function receiptThread(transfer) {
   } else {
     thread.append(datedEntries(transfer.receipts, receipt => {
       const entry = row(receipt);
-      if (individual || transfer.system_registered || receipt.id !== boundary) return entry;
+      if (individual || confirmedCount === chronological.length || receipt.id !== boundary) return entry;
       const fragment = document.createDocumentFragment();
       fragment.append(entry);
       const marker = node('button', undefined, 'receipt-registration-boundary');
@@ -1468,9 +1488,15 @@ function renderDetail() {
   $('#detail').hidden = !transfer;
   updateReceiptKeyboardInset();
   if (!transfer) {
+    resetReceiptSelection();
+    updateReceiptSelection();
     conversation.replaceChildren();
     return;
   }
+  if (receiptSelectionTransfer !== transfer.id) resetReceiptSelection();
+  const editableIds = new Set(transfer.receipts.filter(receipt => receipt.canEdit).map(receipt => receipt.id));
+  for (const id of receiptSelectionIds) if (!editableIds.has(id)) receiptSelectionIds.delete(id);
+  if (!editableIds.size) resetReceiptSelection();
   $('#receipt-sort-control').hidden = transfer.receipts.length < 2;
   const existingForm = conversation.querySelector('.receipt-form');
   if (existingForm?.dataset.transferId !== String(transfer.id)) receiptSort.value = 'date';
@@ -1484,10 +1510,14 @@ function renderDetail() {
   const registration = node('button', undefined, 'system-registration');
   const mark = node('span', transfer.system_registered ? '✓' : '', 'system-registration-mark');
   mark.setAttribute('aria-hidden', 'true');
-  registration.append(mark, node('span', transfer.system_registered ? 'ثبت‌شده در سیستم' : 'ثبت در سیستم'));
+  const previousRegistration = transfer.receipts.some(receipt => receipt.system_registered);
+  registration.append(mark, node('span', transfer.system_registered ? 'ثبت‌شده در سیستم'
+    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم' : 'ثبت در سیستم'));
   registration.type = 'button';
   registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
-  registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم' : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
+  registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم'
+    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم؛ نشان قبلی تا زمان تأیید باقی می‌ماند'
+    : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
   registration.disabled = !transfer.receipts.length;
   if (!transfer.receipts.length) registration.title = 'ابتدا حداقل یک فیش ثبت کنید';
   const grip = node('span', '⋮⋮', 'registration-grip');
@@ -1504,7 +1534,77 @@ function renderDetail() {
   } else {
     conversation.replaceChildren(...messages, createReceiptForm(transfer.id));
   }
+  updateReceiptSelection();
 }
+
+function resetReceiptSelection() {
+  receiptSelectionTransfer = null;
+  receiptSelectionIds.clear();
+}
+
+function updateReceiptSelection() {
+  const transfer = transfers.find(item => item.id === selected);
+  const editable = transfer?.receipts.filter(item => item.canEdit) ?? [];
+  const selecting = receiptSelectionTransfer !== null && receiptSelectionTransfer === selected;
+  const toolbar = $('#receipt-selection-toolbar');
+  toolbar.hidden = !editable.length;
+  toolbar.classList.toggle('is-selecting', selecting);
+  $('#receipt-select-mode').hidden = selecting;
+  $('#receipt-selection-actions').hidden = !selecting;
+  $('#receipt-selection-count').textContent = number.format(receiptSelectionIds.size) + ' فیش انتخاب شد';
+  $('#receipt-select-all').textContent = receiptSelectionIds.size === editable.length ? 'لغو انتخاب همه' : 'انتخاب همه';
+  $('#receipt-delete-selected').disabled = receiptSelectionIds.size === 0;
+  for (const row of $('#conversation').querySelectorAll('.receipt-selectable')) {
+    const checked = receiptSelectionIds.has(Number(row.dataset.receipt));
+    row.classList.toggle('receipt-selected', checked);
+    row.querySelector('.receipt-select-checkbox').checked = checked;
+  }
+}
+
+function toggleReceiptSelection(id, checked) {
+  if (receiptSelectionTransfer !== selected) return;
+  if (checked) receiptSelectionIds.add(id);
+  else receiptSelectionIds.delete(id);
+  updateReceiptSelection();
+}
+
+function changeReceiptSelectionMode(active, firstId = null) {
+  resetReceiptSelection();
+  if (active && selected !== null) {
+    receiptSelectionTransfer = selected;
+    if (firstId !== null) receiptSelectionIds.add(firstId);
+  }
+  const transfer = transfers.find(item => item.id === selected);
+  if (transfer) $('#conversation .receipt-thread')?.replaceWith(receiptThread(transfer));
+  updateReceiptSelection();
+}
+
+$('#receipt-select-mode').addEventListener('click', () => changeReceiptSelectionMode(true));
+$('#receipt-selection-cancel').addEventListener('click', () => changeReceiptSelectionMode(false));
+$('#receipt-select-all').addEventListener('click', () => {
+  const editable = transfers.find(item => item.id === selected)?.receipts.filter(item => item.canEdit) ?? [];
+  const allSelected = receiptSelectionIds.size === editable.length;
+  receiptSelectionIds.clear();
+  if (!allSelected) for (const receipt of editable) receiptSelectionIds.add(receipt.id);
+  updateReceiptSelection();
+});
+$('#receipt-delete-selected').addEventListener('click', () => {
+  if (!receiptSelectionIds.size || receiptSelectionTransfer !== selected) return;
+  deleting = { resource: 'receipt-batch', transferId: selected, ids: [...receiptSelectionIds] };
+  const title = 'حذف ' + number.format(deleting.ids.length) + ' فیش';
+  $('#delete-title').textContent = title;
+  $('#confirm-delete').textContent = title;
+  $('#delete-description').textContent = 'فیش‌های انتخاب‌شده حذف می‌شوند و جمع و وضعیت ثبت در سیستم دوباره محاسبه می‌شود.';
+  $('#delete-dialog').showModal();
+});
+$('#conversation').addEventListener('click', event => {
+  if (!event.ctrlKey || receiptSelectionTransfer !== null) return;
+  const row = event.target.closest('.receipt-thread > [data-receipt]');
+  if (!row || !messageAction(row)) return;
+  event.preventDefault();
+  changeReceiptSelectionMode(true, Number(row.dataset.receipt));
+});
+
 
 function createReceiptForm(transferId) {
   const form = node('form', undefined, 'receipt-form');
@@ -1803,10 +1903,45 @@ function openTransferForm(transfer = null) {
     for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
   }
   transferDialog.showModal();
+  transferForm.elements.amount.focus();
   loadContacts().catch(() => {
     // The full picker can retry without interrupting manual entry.
   });
 }
+
+const transferEntryFields = ['amount', 'sender', 'description', 'recipient'];
+transferForm.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const index = transferEntryFields.indexOf(event.target.name);
+  if (index < 0) return;
+  event.preventDefault();
+  if (event.repeat || transferForm.querySelector('[type="submit"]').disabled) return;
+  // A highlighted contact is selected by its own key listener first.
+  // Validate required fields only when the last Enter submits the form.
+  if (index < transferEntryFields.length - 1) transferForm.elements[transferEntryFields[index + 1]].focus();
+  else transferForm.requestSubmit();
+});
+
+let bareControl = false;
+function canOpenWithControl() {
+  return workspaceUser && workspacePath === '/' && selected === null && !navigation
+    && !$('#ledger').hidden && !document.querySelector('dialog[open]') && actions.hidden;
+}
+document.addEventListener('keydown', event => {
+  if (event.key === 'Control') {
+    if (!event.repeat) bareControl = !event.altKey && !event.metaKey && !event.shiftKey && canOpenWithControl();
+  } else {
+    bareControl = false;
+  }
+});
+document.addEventListener('keyup', event => {
+  if (event.key !== 'Control') return;
+  const open = bareControl && !event.ctrlKey && canOpenWithControl();
+  bareControl = false;
+  if (open) openTransferForm();
+});
+document.addEventListener('pointerdown', () => { bareControl = false; });
+window.addEventListener('blur', () => { bareControl = false; });
 
 function setupPartySuggestions(input, byCode = false, rememberSelection = byCode) {
   const list = $('#' + input.getAttribute('aria-controls'));
@@ -1908,7 +2043,7 @@ function messageAction(row) {
 
 function openTransferActions(row, x, y) {
   const action = messageAction(row);
-  if (!action) return false;
+  if (!action || (action.resource === 'receipts' && receiptSelectionTransfer === selected)) return false;
   menuRow = row;
   $('#add-followup').hidden = action.resource !== 'transfers';
   $('#edit-transfer').textContent = 'ویرایش ' + action.label;
@@ -1946,7 +2081,7 @@ $('#workspace').addEventListener('keydown', event => {
 });
 $('#workspace').addEventListener('pointerdown', event => {
   const row = event.target.closest(messageSelector);
-  if (!row || event.target.closest('.reaction') || event.pointerType === 'mouse' || !event.isPrimary) return;
+  if (!row || event.target.closest('.reaction, .receipt-selectable') || event.pointerType === 'mouse' || !event.isPrimary) return;
   suppressClickUntil = 0;
   clearPress();
   const { pointerId, clientX, clientY } = event;
@@ -1970,6 +2105,11 @@ document.addEventListener('pointerdown', event => {
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !actions.hidden) closeTransferActions(true);
+  else if (event.key === 'Escape' && receiptSelectionTransfer !== null && !document.querySelector('dialog[open]')
+      && !event.target.matches?.('input, textarea, select')) {
+    changeReceiptSelectionMode(false);
+    $('#receipt-select-mode').focus();
+  }
 });
 window.addEventListener('resize', () => closeTransferActions(true));
 $('#edit-transfer').addEventListener('click', () => {
@@ -2290,14 +2430,20 @@ bindForm($('#shop-member-delete-form'), async () => {
   return { member, message: 'دسترسی ' + member.label + ' حذف شد.' };
 }, refreshManagedShop);
 bindForm($('#login-form'), data => api('login', data), showWorkspace);
-bindForm(transferForm, data => {
-  if (editing === null) return api('transfers', data);
-  return api('transfers/' + editing, data, 'PATCH');
-}, async ({ id }) => {
+bindForm(transferForm, async data => {
   const created = editing === null;
-  if (!created && selected === id) await refreshSavedDetail(id);
-  else await loadTransfers();
-  if (created) scrollToLatestTransfer();
+  const result = await (created ? api('transfers', data) : api('transfers/' + editing, data, 'PATCH'));
+  return { ...result, created };
+}, async ({ id, created }) => {
+  if (created && workspacePath === '/' && !navigation && selected === null) {
+    const url = new URL('/', location.href);
+    url.searchParams.set('transfer', id);
+    await navigateWorkspace(url, 'push');
+    if (selected === id && (!useAmountKeypad || matchMedia('(pointer: fine)').matches)) {
+      $('.receipt-form input[name="amount"]')?.focus();
+    }
+  } else if (!created && selected === id) await refreshSavedDetail(id);
+  else if (workspacePath === '/') await loadTransfers();
 });
 bindForm(receiptEditForm, async data => {
   const transferId = selected;
@@ -2309,9 +2455,19 @@ bindForm(receiptEditForm, async data => {
 });
 bindForm($('#delete-form'), async () => {
   const action = deleting;
-  await api(action.resource + '/' + action.item.id, {}, 'DELETE');
+  if (action.resource === 'receipt-batch') {
+    await api('transfers/' + action.transferId + '/receipts/delete', { receiptIds: action.ids });
+  } else await api(action.resource + '/' + action.item.id, {}, 'DELETE');
   return action;
 }, async action => {
+  if (action.resource === 'receipt-batch') {
+    if (selected === action.transferId) {
+      changeReceiptSelectionMode(false);
+      await refreshSavedDetail(action.transferId);
+      $('.receipt-form input[name="amount"]')?.focus();
+    }
+    return;
+  }
   if (action.resource === 'transfers' && selected === action.item.id && resultBackLabels.has(resultBackPath())) {
     history.back();
     return;

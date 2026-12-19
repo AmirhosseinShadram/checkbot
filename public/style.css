@@ -631,6 +631,46 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   box-shadow: 0 4px 14px var(--shadow);
 }
 .receipt-registration-label { color: var(--excess-text); font-size: .7rem; margin-top: 5px; }
+.receipt-selection-toolbar {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  margin: 8px var(--page-gutter);
+  direction: rtl;
+}
+.receipt-selection-toolbar button { min-height: 40px; }
+.receipt-selection-toolbar.is-selecting {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+#receipt-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+#receipt-selection-count { color: var(--accent); font-weight: 700; }
+.receipt.receipt-selectable {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-width: min(230px, 100%);
+  cursor: pointer;
+}
+.receipt-selectable .receipt-registration-label, .receipt-selectable .receipt-date { grid-column: 1; }
+.receipt-select-checkbox {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.receipt.receipt-selected { border-color: var(--accent); background: var(--highlight); }
 .receipt-thread { display: grid; justify-items: start; gap: 8px; margin-block: 14px; }
 .receipt {
   display: grid;
@@ -1535,6 +1575,7 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .report-filter button { grid-column: 1 / -1; justify-self: start; }
   .chat-launch { width: auto; bottom: calc(var(--bottom-nav) + 18px); }
   #workspace.has-chat-launch:has(#detail:not([hidden])) { --chat-space: 0px; }
+  .has-chat-launch #detail .receipt-selection-toolbar.is-selecting { top: 64px; z-index: 1; }
   .has-chat-launch #detail .thread-header {
     position: sticky;
     top: 0;

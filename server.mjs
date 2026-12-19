@@ -1002,6 +1002,38 @@ async function route(request, response, path) {
       return { id };
     });
   }
+  // Delete a snapshot of selected receipts as a single transaction. All IDs
+  // must still belong to this transfer and shop; never partially delete a batch.
+  const batchReceiptPath = path.match(/^\/api\/transfers\/(\d{1,15})\/receipts\/delete$/);
+  if (method === 'POST' && batchReceiptPath) {
+    const { receiptIds } = await authorizedBody(128 * 1024);
+    if (!Array.isArray(receiptIds) || !receiptIds.length || receiptIds.length > 5000
+        || receiptIds.some(id => !Number.isSafeInteger(id) || id < 1)
+        || new Set(receiptIds).size !== receiptIds.length) {
+      fail(400, 'فهرست فیش‌های انتخاب‌شده نامعتبر است.');
+    }
+    return transaction(() => {
+      const transferId = Number(batchReceiptPath[1]);
+      if (!get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', transferId, shop)) {
+        fail(404, 'حواله پیدا نشد.');
+      }
+      const selectedIds = new Set(receiptIds);
+      const receipts = all(`SELECT id, created, system_registered FROM receipts
+        WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY created, id`, transferId, shop)
+        .filter(receipt => selectedIds.has(receipt.id));
+      if (receipts.length !== selectedIds.size) fail(409, 'فهرست فیش‌ها تغییر کرده است. حواله را دوباره باز کنید.');
+      const deletedAt = now();
+      for (const receipt of receipts) run('UPDATE receipts SET deleted_at = ? WHERE id = ? AND shop_id = ?', deletedAt, receipt.id, shop);
+      const earliestRegistered = receipts.find(receipt => receipt.system_registered);
+      if (earliestRegistered) {
+        run(`UPDATE receipts SET system_registered = 0 WHERE transfer_id = ? AND shop_id = ?
+          AND (created > ? OR (created = ? AND id >= ?))`,
+          transferId, shop, earliestRegistered.created, earliestRegistered.created, earliestRegistered.id);
+      }
+      run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transferId, shop);
+      return { deleted: receipts.length };
+    });
+  }
   const receiptPath = path.match(/^\/api\/receipts\/(\d{1,15})$/);
   if (receiptPath && ['PATCH', 'DELETE'].includes(method)) {
     const data = await authorizedBody();
