@@ -110,6 +110,10 @@
             <span id="ledger-filter-count" hidden></span>
           </div>
           <label class="ledger-filter-option">
+            <span><strong id="ledger-remaining-label">مانده</strong><small id="ledger-remaining-hint">حواله‌های باز که هنوز مبلغ باقی‌مانده دارند</small></span>
+            <input type="checkbox" data-ledger-filter="remaining" aria-labelledby="ledger-remaining-label" aria-describedby="ledger-remaining-hint" aria-controls="transfers">
+          </label>
+          <label class="ledger-filter-option">
             <span><strong id="ledger-shortage-label">کسری</strong><small id="ledger-shortage-hint">حواله بسته شده و مبلغ واریزی کمتر است</small></span>
             <input type="checkbox" data-ledger-filter="shortage" aria-labelledby="ledger-shortage-label" aria-describedby="ledger-shortage-hint" aria-controls="transfers">
           </label>
@@ -131,20 +135,20 @@
       <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله">+</button>
     </main>
     <main id="followups" class="settings" aria-labelledby="followups-title" hidden>
-      <a class="users-back" href="/"><span aria-hidden="true">→</span> حواله‌ها</a>
+      <a class="users-back back-control" href="/"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">حواله‌ها</span></a>
       <header><h1 id="followups-title">نیاز به پیگیری</h1></header>
       <p id="followups-empty" class="user-empty" role="status" hidden>حواله‌ای در فهرست پیگیری نیست.</p>
       <div id="followups-list" class="followups-list"></div>
     </main>
     <main id="contacts" class="settings" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
+      <a class="users-back back-control" href="/settings"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">منو</span></a>
       <header><h1>مخاطبین</h1><button id="new-contact" class="primary" type="button">＋ افزودن مخاطب</button></header>
       <input id="contact-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجوی مخاطبین">
       <div id="contact-list" class="contact-list"></div>
     </main>
     <main id="detail" aria-label="فیش‌های حواله" hidden>
       <header class="thread-header">
-        <button id="back-to-ledger" class="back" type="button" aria-label="بازگشت به حواله‌ها">←</button>
+        <button id="back-to-ledger" class="back back-control" type="button" aria-label="بازگشت به حواله‌ها"><span class="back-arrow" aria-hidden="true">←</span></button>
         <h1>فیش‌های حواله</h1>
       </header>
       <label id="receipt-sort-control" class="receipt-sort" hidden>
@@ -158,11 +162,11 @@
       <div id="conversation"></div>
     </main>
     <main id="shops" class="settings user-management" hidden>
+      <a class="users-back back-control" href="/settings"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">منو</span></a>
       <header class="users-header">
         <h1>مدیریت مغازه‌ها</h1>
         <div class="settings-actions">
           <button id="new-shop" class="primary" type="button">افزودن مغازه و ادمین</button>
-          <a class="outline" href="/settings">منو</a>
           <button id="shop-logout" class="outline" type="button">خروج از حساب</button>
         </div>
       </header>
@@ -170,7 +174,7 @@
       <p id="shops-empty" class="user-empty" role="status" hidden>هنوز مغازه‌ای ثبت نشده است.</p>
     </main>
     <main id="users" class="settings user-management" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
+      <a class="users-back back-control" href="/settings"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">منو</span></a>
       <header class="users-header">
         <h1>مدیریت کاربران</h1>
         <button id="new-user" class="primary" type="button" hidden><span aria-hidden="true">＋</span> افزودن حسابدار</button>
@@ -232,7 +236,7 @@
       </button>
     </main>
     <main id="appearance-settings" class="settings" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
+      <a class="users-back back-control" href="/settings"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">منو</span></a>
       <header><h1>تنظیمات</h1></header>
       <fieldset class="appearance">
         <legend>تم برنامه</legend>
@@ -247,7 +251,7 @@
       </fieldset>
     </main>
     <main id="system-backup" class="settings" hidden>
-      <a class="users-back" href="/settings"><span aria-hidden="true">→</span> منو</a>
+      <a class="users-back back-control" href="/settings"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">منو</span></a>
       <header><h1 id="system-backup-title">بک‌آپ کامل</h1></header>
       <div class="system-backup-actions">
         <form id="system-backup-export-form">
@@ -364,7 +368,7 @@
       <div id="report-days" class="report-days"></div>
     </main>
     <main id="report-day" class="settings reports-page" hidden>
-      <a id="report-day-back" class="users-back" href="/section-5"><span aria-hidden="true">→</span> گزارش حواله‌ها</a>
+      <a id="report-day-back" class="users-back back-control" href="/section-5"><span class="back-arrow" aria-hidden="true">←</span><span dir="rtl">گزارش حواله‌ها</span></a>
       <header class="report-day-heading">
         <h1>حواله‌های روز</h1>
         <span id="report-day-count" class="report-count"></span>
@@ -375,7 +379,7 @@
     </main>
     <main id="app-order" class="app-order" hidden>
       <header class="order-header">
-        <a class="order-back" href="/settings" aria-label="بازگشت به منو">→</a>
+        <a class="order-back back-control" href="/settings" aria-label="بازگشت به منو"><span class="back-arrow" aria-hidden="true">←</span></a>
         <h1>سفارش اپ و پشتیبانی</h1>
         <span class="order-headset" aria-hidden="true"></span>
       </header>

@@ -1206,7 +1206,8 @@ function matchesLedgerFilter(transfer) {
   const closed = Boolean(transfer.heart_closed);
   if (closed && ledgerFilters.has('closed')) return true;
   const difference = deposited(transfer) - BigInt(transfer.amount);
-  return (ledgerFilters.has('shortage') && closed && difference < 0n)
+  return (ledgerFilters.has('remaining') && !closed && difference < 0n)
+    || (ledgerFilters.has('shortage') && closed && difference < 0n)
     || (ledgerFilters.has('excess') && difference > 0n);
 }
 
@@ -1239,6 +1240,7 @@ async function saveRegistration(transfer, position) {
   const chronological = transfer.receipts.toSorted(byRegistration);
   if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
   registrationSaving.add(transfer.id);
+  const activeField = document.activeElement?.matches('#conversation .receipt-form input') ? document.activeElement : null;
   const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary')];
   for (const control of controls) control.disabled = true;
   let saved = false;
@@ -1251,7 +1253,17 @@ async function saveRegistration(transfer, position) {
     saved = true;
     if (workspacePath === '/' && selected === transfer.id) {
       await refreshDetailTransfer(transfer.id);
-      ($('.receipt-registration-boundary') ?? $('.system-registration'))?.focus({ preventScroll: true });
+      if (workspacePath === '/' && selected === transfer.id) {
+        const focused = document.activeElement;
+        if (focused?.matches('#conversation .receipt-form input')) {
+          requestAnimationFrame(revealReceiptRegistration);
+        } else if (activeField?.isConnected && (focused === document.body || !focused?.isConnected)) {
+          activeField.focus({ preventScroll: true });
+          requestAnimationFrame(revealReceiptRegistration);
+        } else if (!activeField) {
+          ($('.receipt-registration-boundary') ?? $('.system-registration'))?.focus({ preventScroll: true });
+        }
+      }
     }
   } catch (issue) {
     notify(saved ? 'وضعیت ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.' : issue.message);
