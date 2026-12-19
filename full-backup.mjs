@@ -1,3 +1,4 @@
+import { ensureRegistrationCheckpoints } from './backup-store.mjs';
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
@@ -96,7 +97,14 @@ export function replaceWithFullBackup(db, snapshot) {
       row && typeof row === 'object' && !Array.isArray(row) ? { system_registered: 0, ...row } : row);
     if (table === 'receipts' && Array.isArray(rows)) rows = rows.map(row =>
       row && typeof row === 'object' && !Array.isArray(row)
-        ? { system_registered: Number(!row.deleted_at && previousRegistration.get(row.transfer_id) === true), ...row } : row);
+        ? { system_registered: Number(!row.deleted_at && previousRegistration.get(row.transfer_id) === true),
+          registration_checkpoint: 0, ...row } : row).map(row => {
+        if (row && typeof row === 'object' && !Array.isArray(row)) {
+          if (![0, 1].includes(row.registration_checkpoint)) throw invalidBackup();
+          if (!row.system_registered || row.deleted_at) row.registration_checkpoint = 0;
+        }
+        return row;
+      });
     const columns = db.prepare(`PRAGMA table_info(${table})`).all();
     if (!Array.isArray(rows) || !columns.length) throw invalidBackup();
     for (const row of rows) {
@@ -120,6 +128,7 @@ export function replaceWithFullBackup(db, snapshot) {
       const insert = db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders})`);
       for (const row of rows) insert.run(...columns.map(column => row[column]));
     }
+    ensureRegistrationCheckpoints(db);
     if (db.prepare('PRAGMA foreign_key_check').get()) throw invalidBackup();
   } catch (error) {
     if (error.status || (error.errcode & 255) !== 19) throw error;

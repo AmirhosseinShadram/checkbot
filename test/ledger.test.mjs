@@ -478,6 +478,41 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const allRegistered = (await request(partialPath, { cookie: admin.cookie })).body;
     assert.equal(allRegistered.system_registered, 1);
     assert.deepEqual(allRegistered.receipts.map(row => row.system_registered), [1, 1, 1]);
+    assert.deepEqual(allRegistered.receipts.map(row => row.registration_checkpoint), [1, 0, 1]);
+    // Re-registering after another receipt must add a marker, not erase the old ones.
+    const checkpointExtra = (await request(partialPath + '/receipts', {
+      cookie: admin.cookie, data: { amount: '۳' }, status: 201,
+    })).body;
+    const pendingCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(pendingCheckpoint.receipts.map(row => row.registration_checkpoint), [1, 0, 1, 0]);
+    assert.equal(pendingCheckpoint.system_registered, 0);
+    const checkpointIds = pendingCheckpoint.receipts.map(row => row.id);
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: checkpointExtra.id, receiptIds: checkpointIds,
+    } });
+    const multipleCheckpoints = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.equal(multipleCheckpoints.system_registered, 1);
+    assert.deepEqual(multipleCheckpoints.receipts.map(row => row.registration_checkpoint), [1, 0, 1, 1]);
+    await stop();
+    await start();
+    const persistedCheckpoints = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(persistedCheckpoints.receipts.map(row => row.registration_checkpoint), [1, 0, 1, 1]);
+
+    // Move an earlier marker without undoing later registrations.
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: checkpointIds[1], receiptIds: checkpointIds, moveCheckpointId: checkpointIds[0],
+    } });
+    const movedCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(movedCheckpoint.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 1]);
+    assert.deepEqual(movedCheckpoint.receipts.map(row => row.system_registered), [1, 1, 1, 1]);
+    // Undo only the last stage, then remove the pending receipt to keep the original batch test.
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: checkpointIds[2], receiptIds: checkpointIds,
+    } });
+    const undoneCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(undoneCheckpoint.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 0]);
+    await request('/api/receipts/' + checkpointExtra.id, { cookie: admin.cookie, method: 'DELETE', data: {} });
+
 
     // A new receipt leaves the old checkpoint intact; batch deletion of
     // selected receipts is atomic and invalidates from the first registered deletion.
@@ -499,6 +534,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const afterBatch = (await request(partialPath, { cookie: admin.cookie })).body;
     assert.deepEqual(afterBatch.receipts.map(row => row.id), [ids[0], ids[2]]);
     assert.deepEqual(afterBatch.receipts.map(row => row.system_registered), [1, 0]);
+    assert.deepEqual(afterBatch.receipts.map(row => row.registration_checkpoint), [1, 0]);
     assert.equal(afterBatch.system_registered, 0);
     await request(batch, { cookie: admin.cookie, data: { receiptIds: [ids[0], ids[1]] }, status: 409 });
     assert.deepEqual((await request(partialPath, { cookie: admin.cookie })).body.receipts.map(row => row.id), [ids[0], ids[2]]);

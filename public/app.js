@@ -1,3 +1,4 @@
+import { transferValidation } from './transfer-validation.js';
 import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
@@ -1240,7 +1241,7 @@ const receiptSort = $('#receipt-sort');
 
 const registrationSaving = new Set();
 
-async function saveRegistration(transfer, position) {
+async function saveRegistration(transfer, position, moveCheckpointId) {
   if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
   const chronological = transfer.receipts.toSorted(byRegistration);
   if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
@@ -1254,6 +1255,7 @@ async function saveRegistration(transfer, position) {
       registered: position > 0,
       throughReceiptId: position > 0 ? chronological[position - 1].id : null,
       receiptIds: chronological.map(receipt => receipt.id),
+      moveCheckpointId,
     }, 'PATCH');
     saved = true;
     if (workspacePath === '/' && selected === transfer.id) {
@@ -1266,7 +1268,7 @@ async function saveRegistration(transfer, position) {
           activeField.focus({ preventScroll: true });
           requestAnimationFrame(revealReceiptRegistration);
         } else if (!activeField) {
-          ($('.receipt-registration-boundary') ?? $('.system-registration'))?.focus({ preventScroll: true });
+          ([...document.querySelectorAll('.receipt-registration-boundary')].at(-1) ?? $('.system-registration'))?.focus({ preventScroll: true });
         }
       }
     }
@@ -1280,7 +1282,14 @@ async function saveRegistration(transfer, position) {
 
 // A long press enters drag mode; a regular tap keeps its original action.
 // Only the guide moves until release, so cancelling never changes stored data.
-function setupRegistrationDrag(control, transfer, startingPosition) {
+function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpointId) {
+  const chronological = transfer.receipts.toSorted(byRegistration);
+  const checkpoints = chronological.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : []);
+  const previous = checkpoints.filter(point => point < startingPosition).at(-1) ?? 0;
+  const next = moveCheckpointId === undefined ? undefined : checkpoints.find(point => point > startingPosition);
+  const min = moveCheckpointId === undefined ? (checkpoints.at(-1) ?? 0) : previous + (next !== undefined ? 1 : 0);
+  const max = next === undefined ? chronological.length : next - 1;
+  const clamp = position => Math.max(min, Math.min(max, position));
   control.classList.toggle('registration-draggable', receiptSort.value === 'date' && transfer.receipts.length > 0);
   let gesture = null;
   let suppressUntil = 0;
@@ -1322,6 +1331,7 @@ function setupRegistrationDrag(control, transfer, startingPosition) {
     const rects = rows.map(row => row.getBoundingClientRect());
     let position = rects.findIndex(rect => y < (rect.top + rect.bottom) / 2);
     if (position < 0) position = rects.length;
+    position = clamp(position);
     gesture.position = position;
     const location = position ? rects[position - 1].bottom + 4 : rects[0].top - 4;
     const bounds = thread.getBoundingClientRect();
@@ -1371,12 +1381,12 @@ function setupRegistrationDrag(control, transfer, startingPosition) {
         const rect = row.getBoundingClientRect();
         return event.clientY < (rect.top + rect.bottom) / 2;
       });
-      position = index < 0 ? rows.length : index;
+      position = clamp(index < 0 ? rows.length : index);
     }
     if (active || moved) suppressUntil = performance.now() + 700;
     cleanup();
     if (control.hasPointerCapture(event.pointerId)) control.releasePointerCapture(event.pointerId);
-    if (shouldSave) saveRegistration(transfer, position);
+    if (shouldSave && (position !== startingPosition || moveCheckpointId === undefined)) saveRegistration(transfer, position, moveCheckpointId);
   });
   for (const type of ['pointercancel', 'lostpointercapture']) {
     control.addEventListener(type, () => {
@@ -1396,9 +1406,8 @@ function setupRegistrationDrag(control, transfer, startingPosition) {
   control.addEventListener('keydown', event => {
     if (!canDrag() || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();
-    const position = Math.max(0, Math.min(transfer.receipts.length,
-      startingPosition + (event.key === 'ArrowUp' ? -1 : 1)));
-    if (position !== startingPosition) saveRegistration(transfer, position);
+    const position = clamp(startingPosition + (event.key === 'ArrowUp' ? -1 : 1));
+    if (position !== startingPosition) saveRegistration(transfer, position, moveCheckpointId);
   });
 }
 
@@ -1408,7 +1417,8 @@ function receiptThread(transfer) {
   const chronological = transfer.receipts.toSorted(byRegistration);
   const firstPending = chronological.findIndex(receipt => !receipt.system_registered);
   const confirmedCount = firstPending < 0 ? chronological.length : firstPending;
-  const boundary = confirmedCount ? chronological[confirmedCount - 1].id : null;
+  const checkpoints = new Map(chronological.flatMap((receipt, index) =>
+    receipt.registration_checkpoint ? [[receipt.id, index + 1]] : []));
   const hasGaps = chronological.slice(confirmedCount).some(receipt => receipt.system_registered);
   const individual = byAmount || hasGaps;
   const row = receipt => {
@@ -1435,7 +1445,8 @@ function receiptThread(transfer) {
       });
     }
     if (individual && receipt.system_registered) {
-      entry.append(node('span', '✓ ثبت‌شده در سیستم', 'receipt-registration-label'));
+      entry.append(node('span', receipt.registration_checkpoint && byAmount
+        ? '✓ نشان ثبت در سیستم (ترتیب زمانی)' : '✓ ثبت‌شده در سیستم', 'receipt-registration-label'));
     }
     if (byAmount) {
       const date = node('div', undefined, 'receipt-date');
@@ -1455,16 +1466,16 @@ function receiptThread(transfer) {
   } else {
     thread.append(datedEntries(transfer.receipts, receipt => {
       const entry = row(receipt);
-      if (individual || confirmedCount === chronological.length || receipt.id !== boundary) return entry;
+      if (!checkpoints.has(receipt.id)) return entry;
       const fragment = document.createDocumentFragment();
       fragment.append(entry);
       const marker = node('button', undefined, 'receipt-registration-boundary');
       marker.type = 'button';
-      marker.title = 'برای جابه‌جایی نشان، نگه دارید و بکشید';
-      marker.append(node('span', '✓ تا اینجا در سیستم ثبت شده'), node('span', '⋮⋮', 'registration-grip'));
+      marker.title = hasGaps ? 'پایان یک بخش ثبت‌شده' : 'برای جابه‌جایی نشان، نگه دارید و بکشید';
+      marker.append(node('span', hasGaps ? '✓ پایان بخش ثبت‌شده در سیستم' : '✓ تا اینجا در سیستم ثبت شده'), node('span', '⋮⋮', 'registration-grip'));
       marker.lastChild.setAttribute('aria-hidden', 'true');
-      setupRegistrationDrag(marker, transfer, confirmedCount);
-      marker.addEventListener('click', () => notify('برای جابه‌جایی نشان ثبت، آن را نگه دارید و بین فیش‌ها بکشید.'));
+      if (!hasGaps) setupRegistrationDrag(marker, transfer, checkpoints.get(receipt.id), receipt.id);
+      marker.addEventListener('click', () => notify(hasGaps ? 'این نشان پایان بخش ثبت‌شده است.' : 'برای جابه‌جایی نشان ثبت، آن را نگه دارید و بین فیش‌ها بکشید.'));
       fragment.append(marker);
       return fragment;
     }, dayKey.format(new Date(transfer.created))));
@@ -1515,7 +1526,7 @@ function renderDetail() {
     : previousRegistration ? 'ثبت فیش‌های جدید در سیستم' : 'ثبت در سیستم'));
   registration.type = 'button';
   registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
-  registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم'
+  registration.title = transfer.system_registered ? 'لغو آخرین مرحله ثبت در سیستم؛ نشان‌های قبلی حفظ می‌شوند'
     : previousRegistration ? 'ثبت فیش‌های جدید در سیستم؛ نشان قبلی تا زمان تأیید باقی می‌ماند'
     : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
   registration.disabled = !transfer.receipts.length;
@@ -1523,8 +1534,13 @@ function renderDetail() {
   const grip = node('span', '⋮⋮', 'registration-grip');
   grip.setAttribute('aria-hidden', 'true');
   registration.append(grip);
-  setupRegistrationDrag(registration, transfer, transfer.receipts.length);
-  registration.addEventListener('click', () => saveRegistration(transfer, transfer.system_registered ? 0 : transfer.receipts.length));
+  const ordered = transfer.receipts.toSorted(byRegistration);
+  const checkpoints = ordered.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : []);
+  const latestCheckpoint = checkpoints.at(-1);
+  setupRegistrationDrag(registration, transfer, transfer.receipts.length,
+    transfer.system_registered && latestCheckpoint ? ordered[latestCheckpoint - 1].id : undefined);
+  registration.addEventListener('click', () => saveRegistration(transfer,
+    transfer.system_registered ? (checkpoints.at(-2) ?? 0) : ordered.length));
   const messages = [dateDivider(transfer.created), preview, receiptThread(transfer), registration];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
@@ -1615,6 +1631,7 @@ function createReceiptForm(transferId) {
   input.autocomplete = 'off';
   const receiptAmount = receiptEditForm.elements.amount;
   input.inputMode = 'decimal';
+  input.enterKeyHint = 'next';
   input.pattern = receiptAmount.pattern;
   input.title = receiptAmount.title;
   input.maxLength = receiptAmount.maxLength;
@@ -1623,6 +1640,7 @@ function createReceiptForm(transferId) {
   input.setAttribute('aria-label', 'مبلغ فیش (میلیون تومان)');
   const description = node('input');
   description.name = 'trackingCode';
+  description.enterKeyHint = 'done';
   description.dir = 'auto';
   description.maxLength = 100;
   description.autocomplete = 'off';
@@ -1641,6 +1659,14 @@ function createReceiptForm(transferId) {
     form.append(amountEntry, description, submit);
   }
   setupAmountKeypad(input);
+  form.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target !== input && event.target !== description) return;
+    event.preventDefault();
+    if (event.repeat || submit.disabled) return;
+    if (event.target === input) description.focus();
+    else form.requestSubmit(submit);
+  });
   form.addEventListener('focusin', event => {
     if (event.target === input || event.target === description) requestAnimationFrame(revealReceiptRegistration);
   });
@@ -1896,6 +1922,7 @@ const messageSelector = '[data-transfer], [data-receipt]';
 function openTransferForm(transfer = null) {
   editing = transfer?.id ?? null;
   transferForm.reset();
+  renderTransferValidation({});
   $('#transfer-title').textContent = transfer ? 'ویرایش حواله' : 'ثبت حواله بانکی';
   transferForm.querySelector('[type="submit"]').textContent = transfer ? 'ذخیرهٔ تغییرات' : 'ثبت حواله';
   if (transfer) {
@@ -1910,6 +1937,39 @@ function openTransferForm(transfer = null) {
 }
 
 const transferEntryFields = ['amount', 'sender', 'description', 'recipient'];
+const validationBox = $('#transfer-validation');
+function renderTransferValidation(errors) {
+  const list = $('#transfer-validation-list');
+  list.replaceChildren(...transferEntryFields.filter(field => errors[field]).map(field => node('li', errors[field])));
+  validationBox.hidden = !Object.keys(errors).length;
+  for (const field of transferEntryFields) {
+    const input = transferForm.elements[field];
+    if (errors[field]) {
+      input.setAttribute('aria-invalid', 'true');
+      const descriptions = new Set((input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean));
+      descriptions.add('transfer-validation');
+      input.setAttribute('aria-describedby', [...descriptions].join(' '));
+    } else {
+      input.removeAttribute('aria-invalid');
+      const remaining = (input.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(id => id && id !== 'transfer-validation');
+      if (remaining.length) input.setAttribute('aria-describedby', remaining.join(' '));
+      else input.removeAttribute('aria-describedby');
+    }
+  }
+}
+transferForm.addEventListener('submit', event => {
+  const errors = transferValidation(Object.fromEntries(new FormData(transferForm)));
+  renderTransferValidation(errors);
+  if (Object.keys(errors).length) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    validationBox.focus();
+  }
+}, { capture: true });
+transferForm.addEventListener('input', () => {
+  if (!validationBox.hidden) renderTransferValidation(transferValidation(Object.fromEntries(new FormData(transferForm))));
+});
+transferDialog.addEventListener('close', () => renderTransferValidation({}));
 transferForm.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const index = transferEntryFields.indexOf(event.target.name);

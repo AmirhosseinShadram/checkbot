@@ -125,6 +125,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
     assert.equal(snapshot.tables.receipts[0].system_registered, 1);
+    assert.equal(snapshot.tables.receipts[0].registration_checkpoint, 1);
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
@@ -134,12 +135,12 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupSnapshot = structuredClone(snapshot);
     delete oldFollowupSnapshot.tables.transfer_followups[0].pending;
     delete oldFollowupSnapshot.tables.transfer_followups[0].added_at;
-    for (const receipt of oldFollowupSnapshot.tables.receipts) delete receipt.system_registered;
+    for (const receipt of oldFollowupSnapshot.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
     for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
-    for (const receipt of legacy.tables.receipts) delete receipt.system_registered;
+    for (const receipt of legacy.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
     const legacyFile = await encodeFullBackup(legacy, filePassword);
 
     await restore(file, { cookie: admin, status: 400, scope: 'shop' });
@@ -178,6 +179,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(transfers[0].receipts[0].tracking_code, '00042');
     assert.equal(transfers[0].system_registered, 1);
     assert.equal(transfers[0].receipts[0].system_registered, 1);
+    assert.equal(transfers[0].receipts[0].registration_checkpoint, 1);
     const restoredSecond = await login('second-admin', adminPassword);
     const partial = await (await request(partialPath, { cookie: restoredSecond })).json();
     assert.equal(partial.system_registered, 0);

@@ -419,7 +419,7 @@
   </dialog>
   <dialog id="transfer-dialog" aria-labelledby="transfer-title">
     <header><h2 id="transfer-title">ثبت حواله بانکی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
-    <form id="transfer-form" autocomplete="off">
+    <form id="transfer-form" autocomplete="off" novalidate>
       <div class="amount-entry">
         <label for="transfer-amount">مبلغ حواله (میلیون تومان)</label>
         <div class="amount-controls"><input id="transfer-amount" name="amount" inputmode="decimal" autocomplete="off" pattern="[0-9۰-۹٠-٩]{1,18}(?:[.٫][0-9۰-۹٠-٩]{1,9})?" placeholder="مثلاً ۱۲۵.۵۰۰" title="مبلغ را با رقم و در صورت نیاز با نقطه وارد کنید" maxlength="28" required></div>
@@ -437,6 +437,10 @@
         <label>طرف دوم (بدهکار)<input name="recipient" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="recipient-suggestions" required></label>
         <button class="outline" type="button" data-pick-contact="recipient" aria-label="انتخاب طرف دوم از مخاطبین">انتخاب مخاطب</button>
         <div id="recipient-suggestions" class="party-suggestions" role="listbox" aria-label="پیشنهاد طرف دوم" hidden></div>
+      </div>
+      <div id="transfer-validation" class="transfer-validation" role="alert" tabindex="-1" hidden>
+        <strong>لطفاً موارد زیر را اصلاح کنید:</strong>
+        <ul id="transfer-validation-list"></ul>
       </div>
       <button class="primary" type="submit">ثبت حواله</button>
     </form>

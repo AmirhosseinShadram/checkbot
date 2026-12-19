@@ -34,6 +34,23 @@ export function configureBackup(db) {
   `);
 }
 
+// Keep existing checkpoints and add an endpoint for any registered run
+// that predates the checkpoint feature or was shortened by an edit/delete.
+export function ensureRegistrationCheckpoints(db, shop = null, transferId = null) {
+  const scope = [];
+  const params = [];
+  if (shop !== null) { scope.push('shop_id = ?'); params.push(shop); }
+  if (transferId !== null) { scope.push('transfer_id = ?'); params.push(transferId); }
+  db.prepare(`WITH ordered AS (
+    SELECT id, system_registered,
+      LEAD(system_registered, 1, 0) OVER (PARTITION BY shop_id, transfer_id ORDER BY created, id) AS next_registered
+    FROM receipts WHERE deleted_at IS NULL ${scope.length ? 'AND ' + scope.join(' AND ') : ''}
+  )
+  UPDATE receipts SET registration_checkpoint = 1
+  WHERE id IN (SELECT id FROM ordered WHERE system_registered = 1 AND next_registered = 0)
+    AND registration_checkpoint = 0`).run(...params);
+}
+
 function invalid(message = 'اطلاعات فایل بک‌آپ ناقص یا نامعتبر است.') {
   throw Object.assign(new Error(message), { status: 400 });
 }
@@ -79,9 +96,11 @@ export function validateBackup(data) {
         const receipt = record(sourceReceipt, legacy);
         unique('receipt', receipt);
         const receiptRegistration = sourceReceipt.systemRegistered ?? systemRegistered;
-        if (![0, 1].includes(receiptRegistration) || (systemRegistered && !receiptRegistration)) invalid();
+        const checkpoint = sourceReceipt.registrationCheckpoint ?? 0;
+        if (![0, 1].includes(receiptRegistration) || (systemRegistered && !receiptRegistration)
+            || ![0, 1].includes(checkpoint) || (checkpoint && !receiptRegistration)) invalid();
         return { ...receipt, trackingCode: text(sourceReceipt.trackingCode, 100), note: text(sourceReceipt.note, 500),
-          systemRegistered: receiptRegistration };
+          systemRegistered: receiptRegistration, registrationCheckpoint: checkpoint };
       }),
     };
   });
@@ -109,8 +128,8 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertReceipt = db.prepare(`
-    INSERT INTO receipts(shop_id, transfer_id, amount, note, user_id, created, tracking_code, backup_key, imported_author, system_registered)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO receipts(shop_id, transfer_id, amount, note, user_id, created, tracking_code, backup_key, imported_author, system_registered, registration_checkpoint)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const counts = { transfers: { added: 0, restored: 0, existing: 0 }, receipts: { added: 0, restored: 0, existing: 0 } };
 
@@ -141,7 +160,7 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
   }
 
   const setRegistration = db.prepare('UPDATE transfers SET system_registered = ? WHERE shop_id = ? AND id = ?');
-  const clearReceiptRegistration = db.prepare('UPDATE receipts SET system_registered = 0 WHERE shop_id = ? AND id = ?');
+  const clearReceiptRegistration = db.prepare('UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE shop_id = ? AND id = ?');
   for (const transfer of transfers) {
     const addedTransfers = counts.transfers.added;
     const changedReceipts = counts.receipts.added + counts.receipts.restored;
@@ -163,7 +182,7 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
         sameTime(receipt, saved) && saved.amount === receipt.amount && saved.tracking_code === receipt.trackingCode
         && saved.note === receipt.note,
       () => insertReceipt.run(shop, id, receipt.amount, receipt.note, userId, receipt.created,
-        receipt.trackingCode, receipt.key, receipt.author || null, isNewTransfer ? receipt.systemRegistered : 0).lastInsertRowid);
+        receipt.trackingCode, receipt.key, receipt.author || null, isNewTransfer ? receipt.systemRegistered : 0, isNewTransfer ? receipt.registrationCheckpoint : 0).lastInsertRowid);
       if (!isNewTransfer && counts.receipts.restored > restoredBefore) clearReceiptRegistration.run(shop, receiptId);
     }
     if (counts.transfers.added > addedTransfers) {
@@ -171,6 +190,7 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
     } else if (counts.receipts.added + counts.receipts.restored > changedReceipts) {
       setRegistration.run(0, shop, id);
     }
+    ensureRegistrationCheckpoints(db, shop, id);
   }
   return counts;
 }

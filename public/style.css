@@ -1505,6 +1505,17 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   background: var(--bubble);
 }
 .form-error { color: var(--danger-text); }
+.transfer-validation {
+  color: var(--danger-text);
+  border: 1px solid currentColor;
+  background: var(--inset);
+  padding: 10px 12px;
+  border-radius: 10px;
+  line-height: 1.7;
+  font-size: .875rem;
+}
+.transfer-validation ul { margin: 4px 0 0; padding-inline-start: 20px; }
+#transfer-form input[aria-invalid="true"] { border-color: var(--danger-text); }
 
 @media (max-width: 680px), (max-width: 1000px) and (pointer: coarse) {
   :root {
