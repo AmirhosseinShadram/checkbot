@@ -1963,7 +1963,10 @@ transferForm.addEventListener('submit', event => {
   if (Object.keys(errors).length) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    validationBox.focus();
+    const firstInvalid = transferEntryFields.find(field => errors[field]);
+    const input = transferForm.elements[firstInvalid];
+    input.focus();
+    input.select();
   }
 }, { capture: true });
 transferForm.addEventListener('input', () => {

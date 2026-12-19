@@ -151,21 +151,23 @@
         <button id="back-to-ledger" class="back back-control" type="button" aria-label="بازگشت به حواله‌ها"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg></button>
         <h1>فیش‌های حواله</h1>
       </header>
-      <label id="receipt-sort-control" class="receipt-sort" hidden>
-        ترتیب فیش‌ها
-        <select id="receipt-sort">
-          <option value="date">زمان ثبت</option>
-          <option value="amount-asc">مبلغ از کم به زیاد</option>
-          <option value="amount-desc">مبلغ از زیاد به کم</option>
-        </select>
-      </label>
-      <div id="receipt-selection-toolbar" class="receipt-selection-toolbar" hidden>
-        <button id="receipt-select-mode" class="outline" type="button">انتخاب فیش‌ها</button>
-        <div id="receipt-selection-actions" hidden>
-          <button id="receipt-select-all" class="outline" type="button">انتخاب همه</button>
-          <span id="receipt-selection-count" role="status"></span>
-          <button id="receipt-delete-selected" class="danger" type="button" disabled>حذف انتخاب‌شده‌ها</button>
-          <button id="receipt-selection-cancel" class="outline" type="button">انصراف</button>
+      <div class="receipt-tools">
+        <label id="receipt-sort-control" class="receipt-sort" hidden>
+          <span>ترتیب فیش‌ها</span>
+          <select id="receipt-sort">
+            <option value="date">زمان ثبت</option>
+            <option value="amount-asc">مبلغ از کم به زیاد</option>
+            <option value="amount-desc">مبلغ از زیاد به کم</option>
+          </select>
+        </label>
+        <div id="receipt-selection-toolbar" class="receipt-selection-toolbar" hidden>
+          <button id="receipt-select-mode" class="outline" type="button">انتخاب فیش‌ها</button>
+          <div id="receipt-selection-actions" hidden>
+            <button id="receipt-select-all" class="outline" type="button">انتخاب همه</button>
+            <span id="receipt-selection-count" role="status"></span>
+            <button id="receipt-delete-selected" class="danger" type="button" disabled>حذف انتخاب‌شده‌ها</button>
+            <button id="receipt-selection-cancel" class="outline" type="button">انصراف</button>
+          </div>
         </div>
       </div>
       <div id="conversation"></div>
