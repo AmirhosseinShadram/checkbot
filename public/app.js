@@ -156,7 +156,7 @@ function setupAmountKeypad(input) {
     keypad.hidden = false;
     if (receiptSubmit) {
       if (receiptSubmit.parentElement !== keypad) keypad.append(receiptSubmit);
-      requestAnimationFrame(revealLatestReceipt);
+      requestAnimationFrame(revealReceiptRegistration);
     }
   }
 
@@ -1316,6 +1316,10 @@ function setupRegistrationDrag(control, transfer, startingPosition) {
   }
 
   control.addEventListener('pointerdown', event => {
+    // Don't collapse the amount keypad before the tap or long press completes.
+    if (event.button === 0 && mobileReceiptView.matches && document.activeElement?.matches('.receipt-form input')) {
+      event.preventDefault();
+    }
     if (!canDrag() || event.button !== 0 || !event.isPrimary) return;
     gesture = { id: event.pointerId, x: event.clientX, startY: event.clientY, y: event.clientY,
       position: startingPosition, active: false, moved: false };
@@ -1526,13 +1530,13 @@ function createReceiptForm(transferId) {
   }
   setupAmountKeypad(input);
   form.addEventListener('focusin', event => {
-    if (event.target === input || event.target === description) requestAnimationFrame(revealLatestReceipt);
+    if (event.target === input || event.target === description) requestAnimationFrame(revealReceiptRegistration);
   });
-  input.addEventListener('click', () => requestAnimationFrame(revealLatestReceipt));
+  input.addEventListener('click', () => requestAnimationFrame(revealReceiptRegistration));
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
     if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
     await refreshSavedDetail(transferId);
-    if (form.isConnected) requestAnimationFrame(revealLatestReceipt);
+    if (form.isConnected) requestAnimationFrame(revealReceiptRegistration);
   });
   return form;
 }
@@ -1542,12 +1546,14 @@ const receiptViewport = window.visualViewport;
 const mobileReceiptView = window.matchMedia('(max-width: 680px), (max-width: 1000px) and (pointer: coarse)');
 let receiptViewportFrame;
 
-function revealLatestReceipt() {
-  if (!mobileReceiptView.matches || receiptDetail.hidden || receiptSort.value !== 'date') return;
-  const receipt = Array.from(receiptDetail.querySelectorAll('.receipt-thread > [data-receipt]')).at(-1);
+function revealReceiptRegistration() {
+  if (!mobileReceiptView.matches || receiptDetail.hidden) return;
+  const registration = receiptDetail.querySelector('.system-registration');
   const form = receiptDetail.querySelector('.receipt-form');
-  if (!receipt || !form) return;
-  const overlap = receipt.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;
+  if (!registration || !form) return;
+  // Reveal the action below the latest receipt, not just the receipt itself.
+  // The sticky form and expanded keypad otherwise cover the action.
+  const overlap = registration.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;
   if (overlap > 0) window.scrollBy(0, Math.ceil(overlap));
 }
 
@@ -1562,7 +1568,7 @@ function updateReceiptKeyboardInset() {
         && inset > 100 && Math.abs(receiptViewport.scale - 1) < 0.02) {
       const pixels = Math.round(inset);
       receiptDetail.style.setProperty('--receipt-keyboard-inset', pixels + 'px');
-      if (focused && pixels > (parseInt(previouslyOpen, 10) || 0)) revealLatestReceipt();
+      if (focused && pixels > (parseInt(previouslyOpen, 10) || 0)) revealReceiptRegistration();
     } else {
       receiptDetail.style.removeProperty('--receipt-keyboard-inset');
     }
