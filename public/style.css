@@ -1428,6 +1428,8 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 .chat-log { overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; }
 #chat-older { display: block; margin: 0 auto 10px; }
 .chat-messages { display: grid; gap: 6px; justify-items: start; }
+.chat-messages > .date-divider { direction: ltr; margin-block: 8px; min-width: 0; }
+.chat-messages > .date-divider .paired-dates { max-width: 100%; justify-content: center; }
 .chat-message {
   display: grid;
   gap: 3px;

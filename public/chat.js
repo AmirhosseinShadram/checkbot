@@ -4,7 +4,22 @@ export function chatRefreshDelay(inChat, failures = 0) {
   return failures ? Math.min(30000, Math.max(8000, normal * 2 ** Math.min(failures, 4))) : normal;
 }
 
-export function createChat(api) {
+const chatDayKey = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' });
+
+// Plan only the newly loaded page. The following boundary is removed when
+// older messages belong to the same Tehran day as the existing first message.
+export function chatDayPlan(messages, previousDay = null, followingDay = null) {
+  let day = previousDay;
+  const entries = messages.map(message => {
+    const nextDay = chatDayKey.format(new Date(message.created));
+    const divider = nextDay !== day;
+    day = nextDay;
+    return { message, day, divider };
+  });
+  return { entries, joinsFollowingDay: entries.length > 0 && day === followingDay };
+}
+
+export function createChat(api, dateDivider) {
   const find = id => document.getElementById(id);
   const dialog = find('chat');
   const launch = find('chat-launch');
@@ -86,6 +101,33 @@ export function createChat(api) {
     return node;
   }
 
+  function insertMessages(messages, state, prepend = false) {
+    if (!messages.length) return;
+    const plan = chatDayPlan(messages, prepend ? null : state.newestDay, prepend ? state.oldestDay : null);
+    const fragment = document.createDocumentFragment();
+    for (const { message, day, divider } of plan.entries) {
+      if (divider) {
+        const separator = dateDivider(message.created);
+        separator.dataset.chatDay = day;
+        fragment.append(separator);
+      }
+      fragment.append(messageCard(message, state.userId));
+    }
+    const first = plan.entries[0];
+    const last = plan.entries.at(-1);
+    if (prepend) {
+      if (plan.joinsFollowingDay && list.firstElementChild?.dataset.chatDay === last.day) {
+        list.firstElementChild.remove();
+      }
+      list.prepend(fragment);
+      state.oldestDay = first.day;
+    } else {
+      list.append(fragment);
+      state.oldestDay ??= first.day;
+      state.newestDay = last.day;
+    }
+  }
+
   async function markRead() {
     const state = session;
     if (!state || !dialog.open || state.reading || !state.unread || state.newest <= state.readThrough
@@ -127,7 +169,7 @@ export function createChat(api) {
         const follow = firstPage || atBottom() || state.followSend;
         renderPresence(Array.isArray(batch.online) ? batch.online : null);
         if (batch.messages.length) {
-          list.append(...batch.messages.map(message => messageCard(message, state.userId)));
+          insertMessages(batch.messages, state);
           state.oldest ||= batch.messages[0].id;
           state.newest = batch.messages.at(-1).id;
         }
@@ -174,7 +216,7 @@ export function createChat(api) {
       const height = log.scrollHeight;
       const top = log.scrollTop;
       if (batch.messages.length) {
-        list.prepend(...batch.messages.map(message => messageCard(message, state.userId)));
+        insertMessages(batch.messages, state, true);
         state.oldest = batch.messages[0].id;
       }
       older.hidden = !batch.more;

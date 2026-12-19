@@ -2566,7 +2566,7 @@ bindForm($('#contact-delete-form'), () => api('contacts/' + deletingContact, {},
   await loadContacts();
   $('#contact-search').focus();
 });
-const chat = createChat(api);
+const chat = createChat(api, dateDivider);
 $('#chat-launch').addEventListener('click', () => {
   navigation?.abort();
   closeTransferActions();
