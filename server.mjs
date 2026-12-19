@@ -942,14 +942,14 @@ async function route(request, response, path) {
   }
   const registrationPath = path.match(/^\/api\/transfers\/(\d{1,15})\/system-registration$/);
   if (method === 'PATCH' && registrationPath) {
-    const { registered, receiptIds } = await authorizedBody(128 * 1024);
+    const { registered, receiptIds, throughReceiptId } = await authorizedBody(128 * 1024);
     if (typeof registered !== 'boolean') fail(400, 'وضعیت ثبت در سیستم نامعتبر است.');
     return transaction(() => {
       const id = Number(registrationPath[1]);
       if (!get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop)) {
         fail(404, 'حواله پیدا نشد.');
       }
-      const active = all('SELECT id FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY id', id, shop);
+      const active = all('SELECT id, created FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY id', id, shop);
       if (registered && !active.length) fail(400, 'ابتدا حداقل یک فیش ثبت کنید.');
       if (receiptIds !== undefined) {
         if (!Array.isArray(receiptIds) || receiptIds.some(value => !Number.isSafeInteger(value) || value < 1)) {
@@ -960,9 +960,22 @@ async function route(request, response, path) {
           fail(409, 'فهرست فیش‌ها تغییر کرده است. ابتدا حواله را دوباره باز کنید.');
         }
       }
-      run('UPDATE receipts SET system_registered = ? WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL', Number(registered), id, shop);
-      run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(registered), id, shop);
-      return { registered };
+      let complete = registered;
+      if (throughReceiptId !== undefined && throughReceiptId !== null) {
+        if (!registered || !Number.isSafeInteger(throughReceiptId) || !receiptIds) fail(400, 'محل ثبت در سیستم نامعتبر است.');
+        const boundary = active.find(row => row.id === throughReceiptId);
+        if (!boundary) fail(400, 'محل ثبت در سیستم نامعتبر است.');
+        run(`UPDATE receipts SET system_registered = CASE
+          WHEN created < ? OR (created = ? AND id <= ?) THEN 1 ELSE 0 END
+          WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL`,
+          boundary.created, boundary.created, boundary.id, id, shop);
+        complete = active.every(row => row.created < boundary.created || (row.created === boundary.created && row.id <= boundary.id));
+      } else {
+        if (throughReceiptId === null && registered) fail(400, 'محل ثبت در سیستم نامعتبر است.');
+        run('UPDATE receipts SET system_registered = ? WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL', Number(registered), id, shop);
+      }
+      run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(complete), id, shop);
+      return { registered: complete };
     });
   }
   const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);

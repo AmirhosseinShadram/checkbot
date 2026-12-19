@@ -555,6 +555,10 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   display: flex;
   align-items: center;
   justify-self: stretch;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
   gap: 8px;
   color: var(--excess-text);
   font-weight: 700;
@@ -567,11 +571,31 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   flex: 1;
   border-top: 1px solid var(--registered-line);
 }
-.receipt-registration-boundary > span {
+.receipt-registration-boundary > span:first-child {
   padding: 5px 10px;
   border: 1px solid var(--registered-line);
   border-radius: 999px;
   background: var(--excess-bg);
+}
+.registration-grip { display: none; line-height: 1; font-size: 1.15rem; color: var(--muted); flex: none; }
+.registration-draggable { touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.registration-draggable .registration-grip { display: inline-block; }
+.registration-dragging { opacity: .48; cursor: grabbing; }
+.registration-drag-guide {
+  position: fixed;
+  z-index: 99;
+  transform: translateY(-50%);
+  pointer-events: none;
+  padding: 5px 8px;
+  border: 2px solid var(--registered-line);
+  border-radius: 10px;
+  background: var(--excess-bg);
+  color: var(--excess-text);
+  font-size: .8125rem;
+  font-weight: 700;
+  text-align: center;
+  direction: rtl;
+  box-shadow: 0 4px 14px var(--shadow);
 }
 .receipt-registration-label { color: var(--excess-text); font-size: .7rem; margin-top: 5px; }
 .receipt-thread { display: grid; justify-items: start; gap: 8px; margin-block: 14px; }

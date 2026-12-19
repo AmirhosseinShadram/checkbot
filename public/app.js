@@ -1232,6 +1232,155 @@ function receiptMessage(receipt, { highlightAmount, highlightDescription } = {})
 
 const receiptSort = $('#receipt-sort');
 
+const registrationSaving = new Set();
+
+async function saveRegistration(transfer, position) {
+  if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
+  const chronological = transfer.receipts.toSorted(byRegistration);
+  if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
+  registrationSaving.add(transfer.id);
+  const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary')];
+  for (const control of controls) control.disabled = true;
+  let saved = false;
+  try {
+    await api('transfers/' + transfer.id + '/system-registration', {
+      registered: position > 0,
+      throughReceiptId: position > 0 ? chronological[position - 1].id : null,
+      receiptIds: chronological.map(receipt => receipt.id),
+    }, 'PATCH');
+    saved = true;
+    if (workspacePath === '/' && selected === transfer.id) {
+      await refreshDetailTransfer(transfer.id);
+      ($('.receipt-registration-boundary') ?? $('.system-registration'))?.focus({ preventScroll: true });
+    }
+  } catch (issue) {
+    notify(saved ? 'وضعیت ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.' : issue.message);
+    if (!saved) for (const control of controls) control.disabled = !chronological.length;
+  } finally {
+    registrationSaving.delete(transfer.id);
+  }
+}
+
+// A long press enters drag mode; a regular tap keeps its original action.
+// Only the guide moves until release, so cancelling never changes stored data.
+function setupRegistrationDrag(control, transfer, startingPosition) {
+  control.classList.toggle('registration-draggable', receiptSort.value === 'date' && transfer.receipts.length > 0);
+  let gesture = null;
+  let suppressUntil = 0;
+  let frame = 0;
+  let hold = 0;
+  let guide = null;
+  const canDrag = () => receiptSort.value === 'date' && transfer.receipts.length > 0 && !control.disabled
+    && !registrationSaving.has(transfer.id) && selected === transfer.id && workspacePath === '/';
+
+  function cleanup() {
+    clearTimeout(hold);
+    cancelAnimationFrame(frame);
+    guide?.remove();
+    guide = null;
+    control.classList.remove('registration-dragging');
+    gesture = null;
+  }
+
+  function draw() {
+    if (!gesture?.active) return;
+    if (!control.isConnected || !canDrag() || document.visibilityState === 'hidden') {
+      cleanup();
+      return;
+    }
+    const thread = $('#conversation .receipt-thread');
+    const rows = [...thread.querySelectorAll(':scope > [data-receipt]')];
+    if (!rows.length) { cleanup(); return; }
+    const viewport = window.visualViewport;
+    const top = Math.max(viewport?.offsetTop ?? 0, $('#detail .thread-header').getBoundingClientRect().bottom);
+    const bottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight);
+    const formTop = $('#conversation .receipt-form')?.getBoundingClientRect().top ?? bottom;
+    const floor = Math.max(top + 50, Math.min(bottom - 35, formTop));
+    const y = gesture.y;
+    if (gesture.moved) {
+      if (y < top + 60) window.scrollBy(0, -Math.min(18, Math.ceil((top + 60 - y) / 4)));
+      else if (y > floor - 60) window.scrollBy(0, Math.min(18, Math.ceil((y - floor + 60) / 4)));
+    }
+
+    const rects = rows.map(row => row.getBoundingClientRect());
+    let position = rects.findIndex(rect => y < (rect.top + rect.bottom) / 2);
+    if (position < 0) position = rects.length;
+    gesture.position = position;
+    const location = position ? rects[position - 1].bottom + 4 : rects[0].top - 4;
+    const bounds = thread.getBoundingClientRect();
+    guide.style.left = bounds.left + 'px';
+    guide.style.width = bounds.width + 'px';
+    guide.style.top = Math.min(floor - 12, Math.max(top + 12, location)) + 'px';
+    guide.textContent = position ? 'ثبت تا اینجا · ' + number.format(position) + ' فیش' : 'هیچ فیشی ثبت نشده';
+    frame = requestAnimationFrame(draw);
+  }
+
+  control.addEventListener('pointerdown', event => {
+    if (!canDrag() || event.button !== 0 || !event.isPrimary) return;
+    gesture = { id: event.pointerId, x: event.clientX, startY: event.clientY, y: event.clientY,
+      position: startingPosition, active: false, moved: false };
+    control.setPointerCapture(event.pointerId);
+    hold = setTimeout(() => {
+      if (!gesture || !canDrag()) return;
+      gesture.active = true;
+      control.classList.add('registration-dragging');
+      guide = node('div', undefined, 'registration-drag-guide');
+      guide.setAttribute('aria-hidden', 'true');
+      document.body.append(guide);
+      draw();
+    }, 350);
+  });
+  control.addEventListener('pointermove', event => {
+    if (!gesture || event.pointerId !== gesture.id) return;
+    gesture.y = event.clientY;
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.startY) > 10) {
+      gesture.moved = true;
+      if (!gesture.active) clearTimeout(hold);
+    }
+    if (gesture.active) event.preventDefault();
+  });
+  control.addEventListener('pointerup', event => {
+    if (!gesture || event.pointerId !== gesture.id) return;
+    const { active, moved } = gesture;
+    let position = gesture.position;
+    const shouldSave = active && moved && control.isConnected && canDrag();
+    if (shouldSave) {
+      const rows = [...$('#conversation .receipt-thread').querySelectorAll(':scope > [data-receipt]')];
+      const index = rows.findIndex(row => {
+        const rect = row.getBoundingClientRect();
+        return event.clientY < (rect.top + rect.bottom) / 2;
+      });
+      position = index < 0 ? rows.length : index;
+    }
+    if (active || moved) suppressUntil = performance.now() + 700;
+    cleanup();
+    if (control.hasPointerCapture(event.pointerId)) control.releasePointerCapture(event.pointerId);
+    if (shouldSave) saveRegistration(transfer, position);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    control.addEventListener(type, () => {
+      if (gesture) suppressUntil = performance.now() + 700;
+      cleanup();
+    });
+  }
+  control.addEventListener('contextmenu', event => {
+    if (canDrag()) event.preventDefault();
+  });
+  control.addEventListener('click', event => {
+    if (performance.now() < suppressUntil) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  control.addEventListener('keydown', event => {
+    if (!canDrag() || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const position = Math.max(0, Math.min(transfer.receipts.length,
+      startingPosition + (event.key === 'ArrowUp' ? -1 : 1)));
+    if (position !== startingPosition) saveRegistration(transfer, position);
+  });
+}
+
 function receiptThread(transfer) {
   const thread = node('div', undefined, 'receipt-thread');
   const byAmount = receiptSort.value !== 'date';
@@ -1270,11 +1419,16 @@ function receiptThread(transfer) {
   } else {
     thread.append(datedEntries(transfer.receipts, receipt => {
       const entry = row(receipt);
-      if (individual || receipt.id !== boundary) return entry;
+      if (individual || transfer.system_registered || receipt.id !== boundary) return entry;
       const fragment = document.createDocumentFragment();
       fragment.append(entry);
-      const marker = node('div', undefined, 'receipt-registration-boundary');
-      marker.append(node('span', '✓ تا اینجا در سیستم ثبت شده'));
+      const marker = node('button', undefined, 'receipt-registration-boundary');
+      marker.type = 'button';
+      marker.title = 'برای جابه‌جایی نشان، نگه دارید و بکشید';
+      marker.append(node('span', '✓ تا اینجا در سیستم ثبت شده'), node('span', '⋮⋮', 'registration-grip'));
+      marker.lastChild.setAttribute('aria-hidden', 'true');
+      setupRegistrationDrag(marker, transfer, confirmedCount);
+      marker.addEventListener('click', () => notify('برای جابه‌جایی نشان ثبت، آن را نگه دارید و بین فیش‌ها بکشید.'));
       fragment.append(marker);
       return fragment;
     }, dayKey.format(new Date(transfer.created))));
@@ -1284,7 +1438,10 @@ function receiptThread(transfer) {
 
 receiptSort.addEventListener('change', () => {
   const transfer = transfers.find(item => item.id === selected);
-  if (transfer) $('#conversation .receipt-thread')?.replaceWith(receiptThread(transfer));
+  if (transfer) {
+    $('#conversation .receipt-thread')?.replaceWith(receiptThread(transfer));
+    $('.system-registration')?.classList.toggle('registration-draggable', receiptSort.value === 'date' && transfer.receipts.length > 0);
+  }
 });
 
 function renderDetail() {
@@ -1317,23 +1474,11 @@ function renderDetail() {
   registration.title = transfer.system_registered ? 'لغو وضعیت ثبت در سیستم' : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
   registration.disabled = !transfer.receipts.length;
   if (!transfer.receipts.length) registration.title = 'ابتدا حداقل یک فیش ثبت کنید';
-  registration.addEventListener('click', async () => {
-    registration.disabled = true;
-    try {
-      await api('transfers/' + transfer.id + '/system-registration', { registered: !transfer.system_registered, receiptIds: transfer.receipts.map(receipt => receipt.id) }, 'PATCH');
-      if (workspacePath === '/' && selected === transfer.id) {
-        try {
-          await refreshDetailTransfer(transfer.id);
-          $('.system-registration')?.focus({ preventScroll: true });
-        } catch {
-          notify('وضعیت ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.');
-        }
-      }
-    } catch (issue) {
-      notify(issue.message);
-      registration.disabled = false;
-    }
-  });
+  const grip = node('span', '⋮⋮', 'registration-grip');
+  grip.setAttribute('aria-hidden', 'true');
+  registration.append(grip);
+  setupRegistrationDrag(registration, transfer, transfer.receipts.length);
+  registration.addEventListener('click', () => saveRegistration(transfer, transfer.system_registered ? 0 : transfer.receipts.length));
   const messages = [dateDivider(transfer.created), preview, receiptThread(transfer), registration];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {

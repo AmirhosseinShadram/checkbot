@@ -303,10 +303,31 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal((await request(transferPath, { cookie })).body.system_registered, 0);
 
     assert.deepEqual((await request(transferPath, { cookie })).body, withAdminReceipt);
+    const allReceiptIds = withAdminReceipt.receipts.map(row => row.id);
+    // Moving the checkpoint backwards and forwards marks precisely the prefix.
     await request(registration, { cookie, method: 'PATCH', data: {
-      registered: true, receiptIds: withAdminReceipt.receipts.map(row => row.id),
+      registered: true, throughReceiptId: allReceiptIds[0], receiptIds: allReceiptIds,
+    } });
+    let moved = (await request(transferPath, { cookie })).body;
+    assert.equal(moved.system_registered, 0);
+    assert.deepEqual(moved.receipts.map(row => row.system_registered), [1, 0, 0, 0]);
+    await request(registration, { cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: allReceiptIds[2], receiptIds: allReceiptIds,
+    } });
+    moved = (await request(transferPath, { cookie })).body;
+    assert.deepEqual(moved.receipts.map(row => row.system_registered), [1, 1, 1, 0]);
+    await request(registration, { cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: 999999, receiptIds: allReceiptIds,
+    }, status: 400 });
+    await request(registration, { cookie, method: 'PATCH', data: {
+      registered: false, throughReceiptId: null, receiptIds: allReceiptIds,
+    } });
+    assert.deepEqual((await request(transferPath, { cookie })).body.receipts.map(row => row.system_registered), [0, 0, 0, 0]);
+    await request(registration, { cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: allReceiptIds.at(-1), receiptIds: allReceiptIds,
     } });
     assert.deepEqual((await request(transferPath, { cookie })).body.receipts.map(row => row.system_registered), [1, 1, 1, 1]);
+    assert.equal((await request(transferPath, { cookie })).body.system_registered, 1);
     const adminReceiptPath = '/api/receipts/' + withAdminReceipt.receipts.at(-1).id;
     assert.equal(withAdminReceipt.receipts.at(-1).canEdit, true);
     await request(adminReceiptPath, { cookie, method: 'PATCH', data: { amount: '۲' } });
@@ -446,6 +467,18 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const partial = (await request('/api/transfers', { cookie: admin.cookie })).body.find(row => row.backup_key === partialSource.key);
     assert.equal(partial.system_registered, 0);
     assert.deepEqual(partial.receipts.map(row => row.system_registered), [1, 0]);
+    const partialPath = '/api/transfers/' + partial.id;
+    await request(partialPath + '/receipts', { cookie: admin.cookie, data: { amount: '۱' }, status: 201 });
+    const extra = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.equal(extra.system_registered, 0);
+    assert.deepEqual(extra.receipts.map(row => row.system_registered), [1, 0, 0]);
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: extra.receipts.at(-1).id, receiptIds: extra.receipts.map(row => row.id),
+    } });
+    const allRegistered = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.equal(allRegistered.system_registered, 1);
+    assert.deepEqual(allRegistered.receipts.map(row => row.system_registered), [1, 1, 1]);
+
     await importArchive({ version: 1, transfers: [{ ...partialSource, key: '0'.repeat(32), systemRegistered: 1 }] }, 400);
 
   } finally {
