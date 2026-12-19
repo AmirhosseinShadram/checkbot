@@ -91,10 +91,14 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
       cookie: secondAdmin, method: 'PATCH', data: { result: 'نباید ذخیره شود' }, status: 404,
     });
     assert.deepEqual(await (await request('/api/follow-ups', { cookie: secondAdmin })).json(), []);
-    await request('/api/transfers', {
+    const partialTransfer = await (await request('/api/transfers', {
       cookie: secondAdmin, data: { amount: '90', sender: 'حواله خصوصی', recipient: 'رضا', description: 'مغازه دوم' },
       status: 201,
-    });
+    })).json();
+    const partialPath = '/api/transfers/' + partialTransfer.id;
+    await request(partialPath + '/receipts', { cookie: secondAdmin, data: { amount: '20' }, status: 201 });
+    await request(partialPath + '/system-registration', { cookie: secondAdmin, method: 'PATCH', data: { registered: true } });
+    await request(partialPath + '/receipts', { cookie: secondAdmin, data: { amount: '10' }, status: 201 });
     const { path: shopPath, filename: shopFilename } = await (await request('/api/shop-backup/export', {
       cookie: admin, data: downloadRequest, status: 201,
     })).json();
@@ -120,6 +124,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.sessions, undefined);
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
+    assert.equal(snapshot.tables.receipts[0].system_registered, 1);
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
@@ -129,10 +134,12 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupSnapshot = structuredClone(snapshot);
     delete oldFollowupSnapshot.tables.transfer_followups[0].pending;
     delete oldFollowupSnapshot.tables.transfer_followups[0].added_at;
+    for (const receipt of oldFollowupSnapshot.tables.receipts) delete receipt.system_registered;
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
     for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
+    for (const receipt of legacy.tables.receipts) delete receipt.system_registered;
     const legacyFile = await encodeFullBackup(legacy, filePassword);
 
     await restore(file, { cookie: admin, status: 400, scope: 'shop' });
@@ -170,6 +177,12 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const transfers = await (await request('/api/transfers', { cookie: signedIn })).json();
     assert.equal(transfers[0].receipts[0].tracking_code, '00042');
     assert.equal(transfers[0].system_registered, 1);
+    assert.equal(transfers[0].receipts[0].system_registered, 1);
+    const restoredSecond = await login('second-admin', adminPassword);
+    const partial = await (await request(partialPath, { cookie: restoredSecond })).json();
+    assert.equal(partial.system_registered, 0);
+    assert.deepEqual(partial.receipts.map(row => row.system_registered), [1, 0]);
+
     const entries = await (await request('/api/follow-ups', { cookie: signedIn })).json();
     assert.equal(entries[0].note, 'گرفتن تأیید');
     assert.equal(entries[0].result, 'تأیید دریافت شد');
@@ -180,6 +193,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupAdmin = await login('admin', adminPassword);
     const oldFollowups = await (await request('/api/follow-ups', { cookie: oldFollowupAdmin })).json();
     assert.equal(oldFollowups[0].transfer.followup_pending, 0);
+    assert.equal(oldFollowups[0].transfer.receipts[0].system_registered, 1);
     assert.equal(oldFollowups[0].added_at, null);
     const legacyRoot = await login('superadmin', superPassword);
     await restore(legacyFile, { cookie: legacyRoot });

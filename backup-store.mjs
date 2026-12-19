@@ -78,7 +78,10 @@ export function validateBackup(data) {
       receipts: source.receipts.map(sourceReceipt => {
         const receipt = record(sourceReceipt, legacy);
         unique('receipt', receipt);
-        return { ...receipt, trackingCode: text(sourceReceipt.trackingCode, 100), note: text(sourceReceipt.note, 500) };
+        const receiptRegistration = sourceReceipt.systemRegistered ?? systemRegistered;
+        if (![0, 1].includes(receiptRegistration) || (systemRegistered && !receiptRegistration)) invalid();
+        return { ...receipt, trackingCode: text(sourceReceipt.trackingCode, 100), note: text(sourceReceipt.note, 500),
+          systemRegistered: receiptRegistration };
       }),
     };
   });
@@ -106,8 +109,8 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertReceipt = db.prepare(`
-    INSERT INTO receipts(shop_id, transfer_id, amount, note, user_id, created, tracking_code, backup_key, imported_author)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO receipts(shop_id, transfer_id, amount, note, user_id, created, tracking_code, backup_key, imported_author, system_registered)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const counts = { transfers: { added: 0, restored: 0, existing: 0 }, receipts: { added: 0, restored: 0, existing: 0 } };
 
@@ -138,6 +141,7 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
   }
 
   const setRegistration = db.prepare('UPDATE transfers SET system_registered = ? WHERE shop_id = ? AND id = ?');
+  const clearReceiptRegistration = db.prepare('UPDATE receipts SET system_registered = 0 WHERE shop_id = ? AND id = ?');
   for (const transfer of transfers) {
     const addedTransfers = counts.transfers.added;
     const changedReceipts = counts.receipts.added + counts.receipts.restored;
@@ -149,15 +153,18 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
     () => insertTransfer.run(shop, transfer.amount, transfer.sender, transfer.recipient, transfer.baabroo, userId,
       transfer.created, transfer.description, transfer.heartClosed, transfer.key, transfer.author || null).lastInsertRowid);
 
+    const isNewTransfer = counts.transfers.added > addedTransfers;
     for (const receipt of transfer.receipts) {
+      const restoredBefore = counts.receipts.restored;
       const receiptKey = sourceKey(receipt, [key, receipt.trackingCode, receipt.note]);
       const known = knownRecord('receipts', receipt, receiptKey);
       if (known && known.transfer_id !== id) invalid('یک فیش در فایل به حوالهٔ دیگری وابسته است.');
-      findOrImport('receipts', receipt, receiptKey, saved => saved.transfer_id === id &&
+      const receiptId = findOrImport('receipts', receipt, receiptKey, saved => saved.transfer_id === id &&
         sameTime(receipt, saved) && saved.amount === receipt.amount && saved.tracking_code === receipt.trackingCode
         && saved.note === receipt.note,
       () => insertReceipt.run(shop, id, receipt.amount, receipt.note, userId, receipt.created,
-        receipt.trackingCode, receipt.key, receipt.author || null).lastInsertRowid);
+        receipt.trackingCode, receipt.key, receipt.author || null, isNewTransfer ? receipt.systemRegistered : 0).lastInsertRowid);
+      if (!isNewTransfer && counts.receipts.restored > restoredBefore) clearReceiptRegistration.run(shop, receiptId);
     }
     if (counts.transfers.added > addedTransfers) {
       setRegistration.run(transfer.systemRegistered, shop, id);

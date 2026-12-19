@@ -101,6 +101,15 @@ try {
     db.exec("ALTER TABLE receipts ADD COLUMN tracking_code TEXT NOT NULL DEFAULT ''");
   }
   migrateShops(db);
+  if (!receiptColumns.includes('system_registered')) {
+    db.exec(`
+      ALTER TABLE receipts ADD COLUMN system_registered INTEGER NOT NULL DEFAULT 0 CHECK(system_registered IN (0, 1));
+      UPDATE receipts SET system_registered = 1
+      WHERE deleted_at IS NULL AND EXISTS (
+        SELECT 1 FROM transfers t WHERE t.id = receipts.transfer_id AND t.shop_id = receipts.shop_id AND t.system_registered = 1
+      );
+    `);
+  }
   configureBackup(db);
   const createFollowups = `
     CREATE TABLE IF NOT EXISTS transfer_followups (
@@ -702,7 +711,7 @@ function shopBackupSnapshot(user) {
       ...record(transfer), sender: transfer.sender, recipient: transfer.recipient,
       description: transfer.description, baabroo: transfer.baabroo, heartClosed: transfer.heart_closed, systemRegistered: transfer.system_registered,
       receipts: transfer.receipts.map(receipt => ({
-        ...record(receipt), note: receipt.note, trackingCode: receipt.tracking_code,
+        ...record(receipt), note: receipt.note, trackingCode: receipt.tracking_code, systemRegistered: receipt.system_registered,
       })),
     })),
   };
@@ -933,16 +942,25 @@ async function route(request, response, path) {
   }
   const registrationPath = path.match(/^\/api\/transfers\/(\d{1,15})\/system-registration$/);
   if (method === 'PATCH' && registrationPath) {
-    const { registered } = await authorizedBody();
+    const { registered, receiptIds } = await authorizedBody(128 * 1024);
     if (typeof registered !== 'boolean') fail(400, 'وضعیت ثبت در سیستم نامعتبر است.');
     return transaction(() => {
       const id = Number(registrationPath[1]);
       if (!get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop)) {
         fail(404, 'حواله پیدا نشد.');
       }
-      if (registered && !get('SELECT id FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL LIMIT 1', id, shop)) {
-        fail(400, 'ابتدا حداقل یک فیش ثبت کنید.');
+      const active = all('SELECT id FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY id', id, shop);
+      if (registered && !active.length) fail(400, 'ابتدا حداقل یک فیش ثبت کنید.');
+      if (receiptIds !== undefined) {
+        if (!Array.isArray(receiptIds) || receiptIds.some(value => !Number.isSafeInteger(value) || value < 1)) {
+          fail(400, 'فهرست فیش‌ها نامعتبر است.');
+        }
+        const ordered = receiptIds.toSorted((a, b) => a - b);
+        if (ordered.length !== active.length || active.some((row, i) => row.id !== ordered[i])) {
+          fail(409, 'فهرست فیش‌ها تغییر کرده است. ابتدا حواله را دوباره باز کنید.');
+        }
       }
+      run('UPDATE receipts SET system_registered = ? WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL', Number(registered), id, shop);
       run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(registered), id, shop);
       return { registered };
     });
@@ -986,6 +1004,11 @@ async function route(request, response, path) {
         const code = data.trackingCode === undefined ? receipt.tracking_code : trackingCode(data.trackingCode);
         if (value === receipt.amount && code === receipt.tracking_code) return { id };
         run('UPDATE receipts SET amount = ?, tracking_code = ? WHERE id = ? AND shop_id = ?', value, code, id, shop);
+      }
+      if (receipt.system_registered) {
+        run(`UPDATE receipts SET system_registered = 0 WHERE transfer_id = ? AND shop_id = ?
+          AND (created > ? OR (created = ? AND id >= ?))`,
+          transfer.id, shop, receipt.created, receipt.created, receipt.id);
       }
       run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transfer.id, shop);
       return { id };

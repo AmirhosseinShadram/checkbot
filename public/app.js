@@ -978,7 +978,7 @@ async function copyDailyTotal(total) {
   notify('مبلغ به تومان کپی شد.');
 }
 
-function dailyReceiptRow({ transfer, receipt }, names) {
+function dailyReceiptRow({ transfer, receipt, excess }, names) {
   const link = node('a', undefined, 'daily-transfer daily-receipt-row');
   link.href = '/?transfer=' + transfer.id;
   link.dataset.resultTransfer = transfer.id;
@@ -999,6 +999,11 @@ function dailyReceiptRow({ transfer, receipt }, names) {
   const clock = node('time', 'ساعت ' + time.format(new Date(receipt.created)));
   clock.dateTime = receipt.created;
   info.append(clock);
+  if (excess > 0n) {
+    const badge = node('span', 'اضافه‌واریز: ', 'balance-badge balance-excess daily-receipt-excess');
+    badge.append(node('bdi', tomanAmount(excess)), ' تومان');
+    info.append(badge);
+  }
   const amount = node('div', undefined, 'daily-receipt-amount');
   amount.append(node('bdi', tomanAmount(receipt.amount)));
   const arrow = node('span', '‹', 'daily-receipt-arrow');
@@ -1007,7 +1012,7 @@ function dailyReceiptRow({ transfer, receipt }, names) {
   return link;
 }
 
-function dailyRole({ names, rows, total, count }, index) {
+function dailyRole({ names, rows, total, excess, count }, index) {
   const title = names.sender && names.recipient ? names.sender + ' به ' + names.recipient
     : names.sender || names.recipient || names.description;
   const role = names.sender && names.recipient ? 'بستانکار به بدهکار'
@@ -1034,7 +1039,12 @@ function dailyRole({ names, rows, total, count }, index) {
   copy.type = 'button';
   copy.addEventListener('click', () => copyDailyTotal(total));
   meta.append(node('span', number.format(count) + ' فیش', 'daily-count'), copy);
-  summary.append(paidTile, meta);
+  const excessTile = node('div', undefined, 'daily-excess-summary');
+  const excessAmount = node('strong');
+  excessAmount.append(node('bdi', tomanAmount(excess)), ' تومان');
+  excessTile.classList.toggle('has-excess', excess > 0n);
+  excessTile.append(node('span', 'از جمع بالا، اضافه‌واریز امروز'), excessAmount);
+  summary.append(paidTile, excessTile, meta);
   section.append(summary);
   const listHeader = node('div', undefined, 'daily-list-heading');
   listHeader.append(node('span', 'فیش‌های امروز'), node('span', 'مبلغ (تومان)'));
@@ -1192,6 +1202,8 @@ function renderList() {
 
 function matchesLedgerFilter(transfer) {
   if (!ledgerFilters.size) return true;
+  if (transfer.system_registered && ledgerFilters.has('registered')) return true;
+  if (!transfer.system_registered && transfer.receipts.length && ledgerFilters.has('unregistered')) return true;
   const closed = Boolean(transfer.heart_closed);
   if (closed && ledgerFilters.has('closed')) return true;
   const difference = deposited(transfer) - BigInt(transfer.amount);
@@ -1224,6 +1236,12 @@ const receiptSort = $('#receipt-sort');
 function receiptThread(transfer) {
   const thread = node('div', undefined, 'receipt-thread');
   const byAmount = receiptSort.value !== 'date';
+  const chronological = transfer.receipts.toSorted(byRegistration);
+  const firstPending = chronological.findIndex(receipt => !receipt.system_registered);
+  const confirmedCount = firstPending < 0 ? chronological.length : firstPending;
+  const boundary = confirmedCount ? chronological[confirmedCount - 1].id : null;
+  const hasGaps = chronological.slice(confirmedCount).some(receipt => receipt.system_registered);
+  const individual = byAmount || hasGaps;
   const row = receipt => {
     const entry = node('div', undefined, 'receipt');
     entry.dataset.receipt = receipt.id;
@@ -1232,6 +1250,9 @@ function receiptThread(transfer) {
       entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
     }
     entry.append(receiptMessage(receipt));
+    if (individual && receipt.system_registered) {
+      entry.append(node('span', '✓ ثبت‌شده در سیستم', 'receipt-registration-label'));
+    }
     if (byAmount) {
       const date = node('div', undefined, 'receipt-date');
       date.append(pairedDates(new Date(receipt.created), dayLabel));
@@ -1248,7 +1269,16 @@ function receiptThread(transfer) {
     });
     thread.append(...sorted.map(row));
   } else {
-    thread.append(datedEntries(transfer.receipts, row, dayKey.format(new Date(transfer.created))));
+    thread.append(datedEntries(transfer.receipts, receipt => {
+      const entry = row(receipt);
+      if (individual || receipt.id !== boundary) return entry;
+      const fragment = document.createDocumentFragment();
+      fragment.append(entry);
+      const marker = node('div', undefined, 'receipt-registration-boundary');
+      marker.append(node('span', '✓ تا اینجا در سیستم ثبت شده'));
+      fragment.append(marker);
+      return fragment;
+    }, dayKey.format(new Date(transfer.created))));
   }
   return thread;
 }
@@ -1291,7 +1321,7 @@ function renderDetail() {
   registration.addEventListener('click', async () => {
     registration.disabled = true;
     try {
-      await api('transfers/' + transfer.id + '/system-registration', { registered: !transfer.system_registered }, 'PATCH');
+      await api('transfers/' + transfer.id + '/system-registration', { registered: !transfer.system_registered, receiptIds: transfer.receipts.map(receipt => receipt.id) }, 'PATCH');
       if (workspacePath === '/' && selected === transfer.id) {
         try {
           await refreshDetailTransfer(transfer.id);
@@ -1370,7 +1400,7 @@ let receiptViewportFrame;
 
 function revealLatestReceipt() {
   if (!mobileReceiptView.matches || receiptDetail.hidden || receiptSort.value !== 'date') return;
-  const receipt = receiptDetail.querySelector('.receipt-thread > [data-receipt]:last-child');
+  const receipt = Array.from(receiptDetail.querySelectorAll('.receipt-thread > [data-receipt]')).at(-1);
   const form = receiptDetail.querySelector('.receipt-form');
   if (!receipt || !form) return;
   const overlap = receipt.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;

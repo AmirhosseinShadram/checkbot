@@ -551,6 +551,29 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   padding: 16px var(--page-gutter);
 }
 #conversation > .date-divider { margin-bottom: 12px; }
+.receipt-registration-boundary {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  gap: 8px;
+  color: var(--excess-text);
+  font-weight: 700;
+  font-size: .75rem;
+  direction: rtl;
+  text-align: center;
+}
+.receipt-registration-boundary::before, .receipt-registration-boundary::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--registered-line);
+}
+.receipt-registration-boundary > span {
+  padding: 5px 10px;
+  border: 1px solid var(--registered-line);
+  border-radius: 999px;
+  background: var(--excess-bg);
+}
+.receipt-registration-label { color: var(--excess-text); font-size: .7rem; margin-top: 5px; }
 .receipt-thread { display: grid; justify-items: start; gap: 8px; margin-block: 14px; }
 .receipt {
   display: grid;
@@ -769,6 +792,9 @@ a.menu-row::after {
 .daily-summary-label, .daily-unit, .daily-count { color: var(--muted); font-size: .8125rem; }
 .daily-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; }
 .daily-total bdi { min-width: 0; font-size: clamp(1.35rem, 5vw, 1.8rem); font-weight: 800; color: var(--amount); overflow-wrap: anywhere; }
+.daily-excess-summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; padding-block: 8px; border-block-start: 1px solid var(--line); font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
+.daily-excess-summary.has-excess { color: var(--excess-text); }
+.daily-receipt-excess { justify-self: start; font-size: .7rem; }
 .daily-summary-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .daily-copy.outline { min-height: 40px; padding: 5px 12px; color: var(--highlight-text); font-size: .8125rem; }
 .daily-list-heading { display: flex; justify-content: space-between; gap: 8px; padding-inline: 3px 19px; margin-bottom: 6px; color: var(--muted); font-size: .75rem; }

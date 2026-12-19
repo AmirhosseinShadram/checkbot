@@ -38,8 +38,8 @@ test('daily total counts only receipts registered on the Tehran date, regardless
 test('a contact selected from the list matches the exact normalized name, while manual typing remains partial', () => {
   const created = '2026-12-18T10:00:00.000Z';
   const entries = [
-    { id: 1, created, sender: 'علي كريمي', receipts: [{ id: 1, created, amount: '1000000000' }] },
-    { id: 2, created, sender: 'علی کریمی پور', receipts: [{ id: 2, created, amount: '2000000000' }] },
+    { id: 1, created, amount: '1000000000', sender: 'علي كريمي', receipts: [{ id: 1, created, amount: '1000000000' }] },
+    { id: 2, created, amount: '2000000000', sender: 'علی کریمی پور', receipts: [{ id: 2, created, amount: '2000000000' }] },
   ];
   const groups = single(entries, 'sender', 'علی کریمی');
   assert.equal(groups.length, 2);
@@ -53,8 +53,8 @@ test('a contact selected from the list matches the exact normalized name, while 
 test('receipts are sorted individually across different transfers with stable id tie breaks', () => {
   const receipt = (id, hour) => ({ id, created: '2026-12-18T' + hour + ':00:00.000Z', amount: '1000000000' });
   const [result] = single([
-    { id: 1, sender: 'علی', receipts: [receipt(12, '12'), receipt(10, '09')] },
-    { id: 2, sender: 'علی', receipts: [receipt(11, '10'), receipt(13, '12')] },
+    { id: 1, sender: 'علی', amount: '2000000000', receipts: [receipt(12, '12'), receipt(10, '09')] },
+    { id: 2, sender: 'علی', amount: '2000000000', receipts: [receipt(11, '10'), receipt(13, '12')] },
   ], 'sender', 'علی');
   assert.deepEqual(result.rows.map(row => row.receipt.id), [10, 11, 12, 13]);
   assert.deepEqual(result.rows.map(row => row.transfer.id), [1, 2, 1, 2]);
@@ -82,7 +82,7 @@ test('combined sender and recipient filters select the correct direction and spl
     ['رضا', 'حسن', 'حساب الف', '6000000000'],
     ['حسن', 'علی', 'حساب الف', '7000000000'],
   ].map(([sender, recipient, description, amount], id) => ({
-    id, sender, recipient, description, receipts: [{ id, created, amount }],
+    id, sender, recipient, description, amount, receipts: [{ id, created, amount }],
   }));
   const partial = dailyReceipts(entries, [filter('sender', 'رضا'), filter('recipient', 'علی')], day);
   assert.equal(partial.length, 3);
@@ -109,10 +109,43 @@ test('combined sender and recipient filters select the correct direction and spl
 test('equivalent normalized names are not split, while different full names remain independent', () => {
   const created = '2026-12-18T10:00:00.000Z';
   const entries = ['علي كريمي', 'علی  کریمی', 'علی کریمی پور'].map((sender, id) => ({
-    id, sender, receipts: [{ id, created, amount: '1000000000' }],
+    id, sender, amount: '1000000000', receipts: [{ id, created, amount: '1000000000' }],
   }));
   const groups = single(entries, 'sender', 'علی');
   assert.equal(groups.length, 2);
   assert.equal(groups[0].count, 2);
   assert.equal(groups[0].total, 2000000000n);
+});
+
+
+test('daily excess includes only the portion of today’s receipts exceeding the original transfer, without double counting', () => {
+  const receipt = (id, created, amount) => ({ id, created, amount });
+  const old = {
+    id: 1, sender: 'رضا', amount: '100000000000',
+    receipts: [
+      receipt(3, '2026-12-18T10:00:00.000Z', '5000000000'),
+      receipt(1, '2026-12-17T10:00:00.000Z', '80000000000'),
+      receipt(4, '2026-12-19T10:00:00.000Z', '9000000000'),
+      receipt(2, '2026-12-18T09:00:00.000Z', '30000000000'),
+    ],
+  };
+  const alreadyOverpaid = {
+    id: 2, sender: 'رضا', amount: '10000000000',
+    receipts: [
+      receipt(5, '2026-12-17T10:00:00.000Z', '13000000000'),
+      receipt(6, '2026-12-18T09:30:00.000Z', '2000000000'),
+    ],
+  };
+  const exact = {
+    id: 3, sender: 'رضا', amount: '1000000000',
+    receipts: [receipt(7, '2026-12-18T11:00:00.000Z', '1000000000')],
+  };
+  const [result] = single([old, alreadyOverpaid, exact], 'sender', 'رضا');
+  assert.equal(result.total, 38000000000n);
+  assert.equal(result.excess, 17000000000n);
+  assert.deepEqual(result.rows.map(row => [row.receipt.id, row.excess]), [
+    [2, 10000000000n], [6, 2000000000n], [3, 5000000000n], [7, 0n],
+  ]);
+  assert.equal(single([old, alreadyOverpaid], 'sender', 'رضا', '2026-12-17')[0].excess, 3000000000n);
+  assert.equal(single([old], 'sender', 'رضا', '2026-12-19')[0].excess, 9000000000n);
 });

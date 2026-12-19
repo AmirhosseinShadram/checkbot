@@ -15,17 +15,26 @@ export function dailyReceipts(transfers, filters, day) {
     const names = Object.fromEntries(filters.map(({ field }) => [field, transfer[field] ?? '']));
     const keys = filters.map(({ field }) => normalizedName(names[field]));
     if (!filters.every(({ query, exact }, index) => exact ? keys[index] === query : keys[index].includes(query))) continue;
-    const receipts = transfer.receipts.filter(receipt => dayKey.format(new Date(receipt.created)) === day);
-    if (!receipts.length) continue;
     const key = JSON.stringify(keys);
     let group = groups.get(key);
-    if (!group) {
-      group = { names, rows: [], total: 0n, count: 0 };
-      groups.set(key, group);
-    }
-    for (const receipt of receipts) {
-      group.rows.push({ transfer, receipt });
-      group.total += BigInt(receipt.amount);
+    // Attribute excess to the receipt that crosses the transfer amount,
+    // accounting for earlier days without including their excess in today.
+    let remaining = BigInt(transfer.amount);
+    for (const receipt of transfer.receipts.toSorted(byRegistration)) {
+      const receiptDay = dayKey.format(new Date(receipt.created));
+      if (receiptDay > day) break;
+      const amount = BigInt(receipt.amount);
+      const covered = amount < remaining ? amount : remaining;
+      const excess = amount - covered;
+      remaining -= covered;
+      if (receiptDay !== day) continue;
+      if (!group) {
+        group = { names, rows: [], total: 0n, excess: 0n, count: 0 };
+        groups.set(key, group);
+      }
+      group.rows.push({ transfer, receipt, excess });
+      group.total += amount;
+      group.excess += excess;
       group.count++;
     }
   }
