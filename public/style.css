@@ -511,16 +511,17 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  min-width: 52px;
-  min-height: 52px;
-  padding: 0 15px;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 12px;
   color: var(--accent);
   background: var(--bubble);
-  font-size: 1rem;
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.4;
   text-decoration: none;
   direction: ltr;
   -webkit-tap-highlight-color: transparent;
@@ -530,14 +531,21 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   background: var(--highlight);
 }
 .back-arrow {
-  font-family: "Segoe UI", sans-serif;
-  font-size: max(24px, 1.5rem);
-  line-height: 1;
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .back, .order-back {
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   padding: 0;
+  border-radius: 50%;
 }
 .thread-header {
   display: flex;
@@ -1188,7 +1196,7 @@ a.menu-row::after {
 }
 .order-header {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) 24px;
+  grid-template-columns: 44px minmax(0, 1fr) 24px;
   direction: ltr;
   align-items: center;
   gap: 10px;
@@ -1377,7 +1385,7 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 .users-back {
   width: fit-content;
   max-width: 100%;
-  margin: 0 auto 12px 0;
+  margin: 0 auto 10px 0;
 }
 .users-header { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .users-header .primary { white-space: nowrap; }
