@@ -1685,12 +1685,12 @@ const mobileReceiptView = window.matchMedia('(max-width: 680px), (max-width: 100
 let receiptViewportFrame;
 
 function revealReceiptRegistration() {
-  if (!mobileReceiptView.matches || receiptDetail.hidden) return;
+  if (receiptDetail.hidden) return;
   const registration = receiptDetail.querySelector('.system-registration');
   const form = receiptDetail.querySelector('.receipt-form');
   if (!registration || !form) return;
   // Reveal the action below the latest receipt, not just the receipt itself.
-  // The sticky form and expanded keypad otherwise cover the action.
+  // The sticky form (and on mobile the expanded keypad) otherwise covers the action.
   const overlap = registration.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;
   if (overlap > 0) window.scrollBy(0, Math.ceil(overlap));
 }

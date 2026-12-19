@@ -1557,6 +1557,33 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 .transfer-validation ul { margin: 4px 0 0; padding-inline-start: 20px; }
 #transfer-form input[aria-invalid="true"] { border-color: var(--danger-text); }
 
+/* Desktop receipt tools and composer share the same column as the receipts.
+   Flex fills only the remaining viewport height; sticky uses document scroll
+   so the existing registration-marker drag and scroll restoration still work. */
+@media (min-width: 681px) and (pointer: fine), (min-width: 1001px) {
+  #detail {
+    display: flex;
+    flex-direction: column;
+  }
+  #detail > .thread-header, #detail > .receipt-tools { flex: none; }
+  .receipt-tools {
+    width: min(100%, calc(var(--conversation-width) + 2 * var(--page-gutter)));
+    justify-content: flex-start;
+  }
+  .receipt-sort { flex: 0 1 auto; }
+  #conversation {
+    flex: 1 0 auto;
+    min-height: 0;
+  }
+  .receipt-form {
+    position: sticky;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    z-index: 1;
+    flex: none;
+    box-shadow: 0 -4px 16px var(--shadow);
+  }
+}
+
 @media (max-width: 680px), (max-width: 1000px) and (pointer: coarse) {
   :root {
     --nav-width: 0px;
