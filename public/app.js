@@ -1203,7 +1203,6 @@ function renderList() {
 function matchesLedgerFilter(transfer) {
   if (!ledgerFilters.size) return true;
   if (transfer.system_registered && ledgerFilters.has('registered')) return true;
-  if (!transfer.system_registered && transfer.receipts.length && ledgerFilters.has('unregistered')) return true;
   const closed = Boolean(transfer.heart_closed);
   if (closed && ledgerFilters.has('closed')) return true;
   const difference = deposited(transfer) - BigInt(transfer.amount);
