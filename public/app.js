@@ -46,6 +46,12 @@ let detailRefreshSequence = 0;
 
 const workspace = $('#workspace');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// Page changes from a touch screen should not place a focus ring around the new page.
+let touchNavigation = matchMedia('(pointer: coarse)').matches;
+document.addEventListener('pointerdown', event => {
+  touchNavigation = event.pointerType === 'touch' || event.pointerType === 'pen';
+}, { capture: true });
+document.addEventListener('keydown', () => { touchNavigation = false; }, { capture: true });
 const tapAnimations = new WeakMap();
 const screens = [...workspace.querySelectorAll(':scope > main')];
 const routes = new Map([
@@ -422,7 +428,7 @@ function showWorkspacePage(url, mode) {
     back.setAttribute('aria-label', backLabel);
     back.title = backLabel;
     window.scrollTo(0, savedScroll ?? 0);
-    back.focus({ preventScroll: true });
+    if (!touchNavigation) back.focus({ preventScroll: true });
   } else {
     const position = mode === 'pop' ? history.state?.resultPosition : null;
     const result = position && screen.querySelector(path === '/'
@@ -434,7 +440,7 @@ function showWorkspacePage(url, mode) {
     } else if (savedScroll !== undefined) window.scrollTo(0, savedScroll);
     else if (path === '/') scrollToLatestTransfer();
     else window.scrollTo(0, 0);
-    if (mode !== 'initial') {
+    if (mode !== 'initial' && !touchNavigation) {
       visible.tabIndex = -1;
       (result || visible).focus({ preventScroll: true });
     }
