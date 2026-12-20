@@ -1637,15 +1637,19 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .row { min-width: min(265px, 100%); }
   .reaction { min-width: 42px; min-height: 36px; }
   .transfer-message { padding-inline: 12px; }
-  #conversation {
-    padding-bottom: calc(16px + max(0px, var(--receipt-keyboard-inset, 0px) - var(--bottom-nav)));
-  }
+  #conversation { padding-bottom: 16px; }
   .receipt-form {
     position: sticky;
-    bottom: calc(var(--receipt-keyboard-inset, var(--bottom-nav)) + 8px);
+    bottom: calc(var(--bottom-nav) + 8px);
     z-index: 1;
     grid-template-columns: minmax(0, 1fr) auto;
     box-shadow: 0 -4px 16px var(--shadow);
+  }
+  /* Keep the composer in the normal document flow while Safari pans the
+     native keyboard. Do not combine a dynamic sticky offset and scrollBy. */
+  #detail.receipt-text-editing .receipt-form {
+    position: relative;
+    bottom: auto;
   }
   .receipt-form input { font-size: max(1rem, 16px); }
   .receipt-form .amount-entry { grid-column: 1 / -1; }
@@ -1692,7 +1696,8 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   #backup.screen-enter > :is(header, #backup-results),
   #daily.screen-enter > :is(header, #daily-results),
   #reports.screen-enter > :is(header, #report-days),
-  #report-day.screen-enter > :is(header, #report-day-results) {
+  #report-day.screen-enter > :is(header, #report-day-results),
+  dialog[open] {
     animation: screen-enter 240ms ease-out;
   }
 }

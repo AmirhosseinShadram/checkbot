@@ -275,14 +275,25 @@ export function createChat(api, dateDivider) {
     }
   });
 
+  let viewportFrame;
   function fitViewport() {
     if (!dialog.open || !viewport) return;
-    dialog.style.setProperty('--chat-visible-height', viewport.height + 'px');
-    dialog.style.setProperty('--chat-visible-top', viewport.offsetTop + 'px');
+    const height = Math.round(viewport.height) + 'px';
+    const top = Math.round(viewport.offsetTop) + 'px';
+    if (dialog.style.getPropertyValue('--chat-visible-height') !== height) dialog.style.setProperty('--chat-visible-height', height);
+    if (dialog.style.getPropertyValue('--chat-visible-top') !== top) dialog.style.setProperty('--chat-visible-top', top);
   }
 
-  viewport?.addEventListener('resize', fitViewport);
-  viewport?.addEventListener('scroll', fitViewport);
+  function scheduleFitViewport() {
+    if (viewportFrame !== undefined) return;
+    viewportFrame = requestAnimationFrame(() => {
+      viewportFrame = undefined;
+      fitViewport();
+    });
+  }
+
+  viewport?.addEventListener('resize', scheduleFitViewport);
+  viewport?.addEventListener('scroll', scheduleFitViewport);
   dialog.addEventListener('close', () => {
     if (session && !dialog.open) refresh();
   });

@@ -177,10 +177,11 @@ function setupAmountKeypad(input) {
   input.readOnly = true;
 
   function showKeypad() {
+    if (!keypad.hidden) return;
     keypad.hidden = false;
     if (receiptSubmit) {
       if (receiptSubmit.parentElement !== keypad) keypad.append(receiptSubmit);
-      requestAnimationFrame(revealReceiptRegistration);
+      scheduleReceiptRegistrationReveal();
     }
   }
 
@@ -220,6 +221,41 @@ function setupAmountKeypad(input) {
   }
 
   let pressedTouch = null;
+  // The same touch path serves digits and the submit button. Prevent the
+  // synthetic click from entering a digit or submitting the receipt twice.
+  function bindKeypadTouch(button, action, onClick, enabled = () => true) {
+    let touchClickUntil = 0;
+    button.addEventListener('touchstart', event => {
+      if (!enabled() || button.disabled || event.touches.length !== 1 || !event.cancelable) return;
+      event.preventDefault();
+      const touch = event.changedTouches[0];
+      pressedTouch = { button, id: touch.identifier, x: touch.clientX, y: touch.clientY };
+    }, { passive: false });
+    button.addEventListener('touchend', event => {
+      if (pressedTouch?.button !== button) return;
+      const touch = Array.from(event.changedTouches).find(item => item.identifier === pressedTouch.id);
+      if (!touch) return;
+      const { x, y } = pressedTouch;
+      pressedTouch = null;
+      if (event.cancelable) event.preventDefault();
+      touchClickUntil = performance.now() + 700;
+      // The viewport may shift during keyboard dismissal; compare the actual
+      // finger movement instead of the button's new screen coordinates.
+      if (button.disabled || Math.hypot(touch.clientX - x, touch.clientY - y) > 20) return;
+      action();
+    }, { passive: false });
+    button.addEventListener('touchcancel', () => {
+      if (pressedTouch?.button === button) pressedTouch = null;
+    });
+    button.addEventListener('click', event => {
+      if (event.detail > 0 && performance.now() < touchClickUntil) {
+        event.preventDefault();
+        return;
+      }
+      onClick?.();
+    });
+  }
+
   const keys = ['۷', '۸', '۹', 'delete', '۴', '۵', '۶', '۱', '۲', '۳', '.', '۰'];
   if (!receiptSubmit) keys.push('done');
   for (const key of keys) {
@@ -229,38 +265,19 @@ function setupAmountKeypad(input) {
     if (key === '۰') button.classList.add('amount-keypad-zero');
     if (key === 'delete') button.setAttribute('aria-label', 'حذف رقم');
     if (key === '.') button.setAttribute('aria-label', 'نقطه');
-    let touchClickUntil = 0;
-    // Safari may blur the readonly amount input before dispatching a click.
-    // Consume the touch directly and leave click available for mouse/keyboard.
-    button.addEventListener('touchstart', event => {
-      if (event.touches.length !== 1 || !event.cancelable) return;
-      event.preventDefault();
-      pressedTouch = { button, id: event.changedTouches[0].identifier };
-    }, { passive: false });
-    button.addEventListener('touchend', event => {
-      if (pressedTouch?.button !== button) return;
-      const touch = [...event.changedTouches].find(item => item.identifier === pressedTouch.id);
-      if (!touch) return;
-      pressedTouch = null;
-      if (event.cancelable) event.preventDefault();
-      touchClickUntil = performance.now() + 700;
-      const rect = button.getBoundingClientRect();
-      if (touch.clientX < rect.left || touch.clientX > rect.right
-          || touch.clientY < rect.top || touch.clientY > rect.bottom) return;
+    const action = () => {
       if (key !== 'done' && document.activeElement !== input) {
         input.focus({ preventScroll: true });
         showKeypad();
       }
       enterKey(key);
-    }, { passive: false });
-    button.addEventListener('touchcancel', () => {
-      if (pressedTouch?.button === button) pressedTouch = null;
-    });
-    button.addEventListener('click', event => {
-      if (event.detail > 0 && performance.now() < touchClickUntil) return;
-      enterKey(key);
-    });
+    };
+    bindKeypadTouch(button, action, action);
     keypad.append(button);
+  }
+  if (receiptSubmit) {
+    bindKeypadTouch(receiptSubmit, () => form.requestSubmit(receiptSubmit), undefined,
+      () => !keypad.hidden || document.activeElement === form.elements.trackingCode);
   }
   keypad.addEventListener('pointerdown', event => event.preventDefault());
   keypad.addEventListener('mousedown', event => event.preventDefault());
@@ -279,6 +296,9 @@ function setupAmountKeypad(input) {
     if ((!keypad.hidden && active === input) || (receiptSubmit && active === form.elements.trackingCode)) {
       event.preventDefault();
     }
+  });
+  if (receiptSubmit) receiptSubmit.addEventListener('mousedown', event => {
+    if (!keypad.hidden || document.activeElement === form.elements.trackingCode) event.preventDefault();
   });
   entry.append(keypad);
   input.addEventListener('focus', showKeypad);
@@ -464,7 +484,7 @@ function showWorkspacePage(url, mode) {
     selected = null;
     resetReceiptSelection();
     $('#conversation').replaceChildren();
-    updateReceiptKeyboardInset();
+    updateReceiptEditingLayout();
   }
 
   const visible = selected === null ? screen : $('#detail');
@@ -1317,10 +1337,10 @@ async function saveRegistration(transfer, position, moveCheckpointId) {
       if (workspacePath === '/' && selected === transfer.id) {
         const focused = document.activeElement;
         if (focused?.matches('#conversation .receipt-form input')) {
-          requestAnimationFrame(revealReceiptRegistration);
+          scheduleReceiptRegistrationReveal();
         } else if (activeField?.isConnected && (focused === document.body || !focused?.isConnected)) {
           activeField.focus({ preventScroll: true });
-          requestAnimationFrame(revealReceiptRegistration);
+          scheduleReceiptRegistrationReveal();
         } else if (!activeField) {
           ([...document.querySelectorAll('.receipt-registration-boundary')].at(-1) ?? $('.system-registration'))?.focus({ preventScroll: true });
         }
@@ -1587,7 +1607,7 @@ function renderDetail() {
   const conversation = $('#conversation');
   $('#ledger').hidden = Boolean(transfer);
   $('#detail').hidden = !transfer;
-  updateReceiptKeyboardInset();
+  updateReceiptEditingLayout();
   if (!transfer) {
     resetReceiptSelection();
     updateReceiptSelection();
@@ -1754,17 +1774,16 @@ function createReceiptForm(transferId) {
     if (event.target !== input && event.target !== description) return;
     event.preventDefault();
     if (event.repeat || submit.disabled) return;
-    if (event.target === input) description.focus();
+    if (event.target === input) description.focus({ preventScroll: true });
     else form.requestSubmit(submit);
   });
   form.addEventListener('focusin', event => {
-    if (event.target === input || event.target === description) requestAnimationFrame(revealReceiptRegistration);
+    if (!mobileReceiptView.matches && event.target === input) scheduleReceiptRegistrationReveal();
   });
-  input.addEventListener('click', () => requestAnimationFrame(revealReceiptRegistration));
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
     if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
     await refreshSavedDetail(transferId);
-    if (form.isConnected) requestAnimationFrame(revealReceiptRegistration);
+    if (form.isConnected) scheduleReceiptRegistrationReveal();
   });
   return form;
 }
@@ -1773,9 +1792,26 @@ const receiptDetail = $('#detail');
 const receiptViewport = window.visualViewport;
 const mobileReceiptView = window.matchMedia('(max-width: 680px), (max-width: 1000px) and (pointer: coarse)');
 let receiptViewportFrame;
+let receiptRevealFrame;
+
+function nativeReceiptFieldFocused() {
+  return receiptDetail.contains(document.activeElement)
+    && document.activeElement.matches('.receipt-form input:not([inputmode="none"])');
+}
+
+function scheduleReceiptRegistrationReveal() {
+  if (receiptRevealFrame !== undefined) return;
+  receiptRevealFrame = requestAnimationFrame(() => {
+    receiptRevealFrame = undefined;
+    revealReceiptRegistration();
+  });
+}
 
 function revealReceiptRegistration() {
-  if (receiptDetail.hidden) return;
+  // Safari must be the only component scrolling the document while a native
+  // keyboard is open. Moving a sticky form at the same time causes oscillation.
+  if (receiptDetail.hidden || (mobileReceiptView.matches
+      && (nativeReceiptFieldFocused() || receiptDetail.classList.contains('receipt-text-editing')))) return;
   const registration = receiptDetail.querySelector('.system-registration');
   const form = receiptDetail.querySelector('.receipt-form');
   if (!registration || !form) return;
@@ -1785,28 +1821,33 @@ function revealReceiptRegistration() {
   if (overlap > 0) window.scrollBy(0, Math.ceil(overlap));
 }
 
-function updateReceiptKeyboardInset() {
-  if (!receiptViewport || receiptViewportFrame !== undefined) return;
+function updateReceiptEditingLayout() {
+  const wasEditing = receiptDetail.classList.contains('receipt-text-editing');
+  // Ignore offsetTop, which changes as Safari pans the focused field into view.
+  const keyboardVisible = receiptViewport
+    && document.documentElement.clientHeight - receiptViewport.height > 100
+    && Math.abs(receiptViewport.scale - 1) < 0.02;
+  const editing = !receiptDetail.hidden && mobileReceiptView.matches
+    && (nativeReceiptFieldFocused() || (wasEditing && keyboardVisible));
+  receiptDetail.classList.toggle('receipt-text-editing', Boolean(editing));
+  // The custom keypad can open before the native keyboard has finished closing.
+  // Reveal its registration action once, only after the viewport is stable.
+  if (wasEditing && !editing && !receiptDetail.hidden
+      && document.activeElement?.matches('.receipt-form input[inputmode="none"]')) scheduleReceiptRegistrationReveal();
+}
+
+function queueReceiptEditingLayout() {
+  if (receiptViewportFrame !== undefined) return;
   receiptViewportFrame = requestAnimationFrame(() => {
     receiptViewportFrame = undefined;
-    const previouslyOpen = receiptDetail.style.getPropertyValue('--receipt-keyboard-inset');
-    const focused = receiptDetail.contains(document.activeElement) && document.activeElement.matches('.receipt-form input');
-    const inset = document.documentElement.clientHeight - receiptViewport.height - receiptViewport.offsetTop;
-    if (!receiptDetail.hidden && mobileReceiptView.matches && (focused || previouslyOpen)
-        && inset > 100 && Math.abs(receiptViewport.scale - 1) < 0.02) {
-      const pixels = Math.round(inset);
-      receiptDetail.style.setProperty('--receipt-keyboard-inset', pixels + 'px');
-      if (focused && pixels > (parseInt(previouslyOpen, 10) || 0)) revealReceiptRegistration();
-    } else {
-      receiptDetail.style.removeProperty('--receipt-keyboard-inset');
-    }
+    updateReceiptEditingLayout();
   });
 }
 
-receiptViewport?.addEventListener('resize', updateReceiptKeyboardInset);
-receiptViewport?.addEventListener('scroll', updateReceiptKeyboardInset);
-mobileReceiptView.addEventListener('change', updateReceiptKeyboardInset);
-receiptDetail.addEventListener('focusin', updateReceiptKeyboardInset);
+receiptViewport?.addEventListener('resize', queueReceiptEditingLayout);
+mobileReceiptView.addEventListener('change', updateReceiptEditingLayout);
+receiptDetail.addEventListener('focusin', updateReceiptEditingLayout);
+receiptDetail.addEventListener('focusout', queueReceiptEditingLayout);
 
 async function loadTransfers(signal) {
   ++detailRefreshSequence;
@@ -2168,7 +2209,11 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
       const option = list.children[active];
       input.setAttribute('aria-activedescendant', option.id);
       option.setAttribute('aria-selected', 'true');
-      option.scrollIntoView({ block: 'nearest' });
+      // Scroll only the suggestions list, not the document or open keyboard.
+      const optionRect = option.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      if (optionRect.top < listRect.top) list.scrollTop -= listRect.top - optionRect.top;
+      else if (optionRect.bottom > listRect.bottom) list.scrollTop += optionRect.bottom - listRect.bottom;
     } else if (event.key === 'Enter' && active !== -1) {
       event.preventDefault();
       choose(matches[active]);
@@ -2179,7 +2224,7 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
 
 function closeTransferActions(restoreFocus = false) {
   actions.hidden = true;
-  if (restoreFocus) menuRow?.focus();
+  if (restoreFocus) menuRow?.focus({ preventScroll: true });
   menuRow = null;
 }
 
