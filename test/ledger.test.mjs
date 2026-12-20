@@ -505,12 +505,42 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const movedCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
     assert.deepEqual(movedCheckpoint.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 1]);
     assert.deepEqual(movedCheckpoint.receipts.map(row => row.system_registered), [1, 1, 1, 1]);
+    // Removing the newest marker preserves the preceding checkpoint and its receipts.
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: false, receiptIds: checkpointIds, removeCheckpointId: checkpointIds[3],
+    } });
+    const removedNewest = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.equal(removedNewest.system_registered, 0);
+    assert.deepEqual(removedNewest.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 0]);
+    assert.deepEqual(removedNewest.receipts.map(row => row.system_registered), [1, 1, 1, 0]);
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: checkpointIds[3], receiptIds: checkpointIds,
+    } });
     // Undo only the last stage, then remove the pending receipt to keep the original batch test.
     await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
       registered: true, throughReceiptId: checkpointIds[2], receiptIds: checkpointIds,
     } });
     const undoneCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
     assert.deepEqual(undoneCheckpoint.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 0]);
+    // Delete a historical checkpoint without losing the later registered stage.
+    const removeCheckpoint = (id, status = 200, receiptIds = checkpointIds) =>
+      request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH',
+        data: { registered: false, receiptIds, removeCheckpointId: id }, status });
+    await removeCheckpoint(checkpointIds[1], 409, checkpointIds.slice(0, -1));
+    await removeCheckpoint(checkpointIds[1]);
+    const removedEarlier = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(removedEarlier.receipts.map(row => row.registration_checkpoint), [0, 0, 1, 0]);
+    assert.deepEqual(removedEarlier.receipts.map(row => row.system_registered), [1, 1, 1, 0]);
+    await removeCheckpoint(checkpointIds[1], 409);
+    await removeCheckpoint(checkpointIds[2]);
+    const noMarkers = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(noMarkers.receipts.map(row => row.id), checkpointIds);
+    assert.deepEqual(noMarkers.receipts.map(row => row.registration_checkpoint), [0, 0, 0, 0]);
+    assert.deepEqual(noMarkers.receipts.map(row => row.system_registered), [0, 0, 0, 0]);
+    assert.equal(noMarkers.system_registered, 0);
+    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+      registered: true, throughReceiptId: checkpointIds[2], receiptIds: checkpointIds,
+    } });
     await request('/api/receipts/' + checkpointExtra.id, { cookie: admin.cookie, method: 'DELETE', data: {} });
 
 

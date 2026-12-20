@@ -1696,3 +1696,36 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
     animation: screen-enter 240ms ease-out;
   }
 }
+
+
+/* Keep the marker's drag control separate from its delete action. */
+.registration-marker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.registration-label-with-delete {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  grid-column: 1;
+}
+.registration-marker-delete {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--danger-text);
+  background: var(--surface);
+  font-size: 1.25rem;
+  line-height: 1;
+  touch-action: manipulation;
+}
+.registration-marker-delete:hover { border-color: var(--danger-text); }
+.registration-label-with-delete .receipt-registration-label { margin-top: 0; }

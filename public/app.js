@@ -1301,7 +1301,7 @@ async function saveRegistration(transfer, position, moveCheckpointId) {
   if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
   registrationSaving.add(transfer.id);
   const activeField = document.activeElement?.matches('#conversation .receipt-form input') ? document.activeElement : null;
-  const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary')];
+  const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary, .registration-marker-delete')];
   for (const control of controls) control.disabled = true;
   let saved = false;
   try {
@@ -1465,6 +1465,35 @@ function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpoi
   });
 }
 
+function registrationDeleteButton(transfer, receipt) {
+  const button = node('button', '×', 'registration-marker-delete');
+  button.type = 'button';
+  button.title = 'حذف نشان ثبت در سیستم';
+  button.setAttribute('aria-label', 'حذف نشان ثبت در سیستم بعد از فیش ' + money(receipt.amount));
+  button.disabled = registrationSaving.has(transfer.id);
+  button.addEventListener('pointerdown', event => event.stopPropagation());
+  button.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (selected !== transfer.id || workspacePath !== '/' || registrationSaving.has(transfer.id)) return;
+    const ordered = transfer.receipts.toSorted(byRegistration);
+    const position = ordered.findIndex(item => item.id === receipt.id && item.registration_checkpoint);
+    if (position < 0) return;
+    deleting = { resource: 'registration-checkpoint', transferId: transfer.id, receiptId: receipt.id,
+      receiptIds: ordered.map(item => item.id) };
+    $('#delete-title').textContent = 'حذف نشان ثبت در سیستم';
+    $('#confirm-delete').textContent = 'حذف نشان';
+    $('#delete-description').textContent = ordered[position + 1]?.system_registered
+      ? 'فقط این نشان حذف می‌شود و ثبت فیش‌ها تا نشان بعدی باقی می‌ماند.'
+      : 'وضعیت ثبت فیش‌های این مرحله لغو می‌شود. هیچ فیش یا حواله‌ای حذف نمی‌شود.';
+    $('#delete-dialog').showModal();
+  });
+  return button;
+}
+
 function receiptThread(transfer) {
   const thread = node('div', undefined, 'receipt-thread');
   const byAmount = receiptSort.value !== 'date';
@@ -1499,8 +1528,13 @@ function receiptThread(transfer) {
       });
     }
     if (individual && receipt.system_registered) {
-      entry.append(node('span', receipt.registration_checkpoint && byAmount
-        ? '✓ نشان ثبت در سیستم (ترتیب زمانی)' : '✓ ثبت‌شده در سیستم', 'receipt-registration-label'));
+      const label = node('span', receipt.registration_checkpoint && byAmount
+        ? '✓ نشان ثبت در سیستم (ترتیب زمانی)' : '✓ ثبت‌شده در سیستم', 'receipt-registration-label');
+      if (byAmount && receipt.registration_checkpoint) {
+        const group = node('div', undefined, 'registration-label-with-delete');
+        group.append(label, registrationDeleteButton(transfer, receipt));
+        entry.append(group);
+      } else entry.append(label);
     }
     if (byAmount) {
       const date = node('div', undefined, 'receipt-date');
@@ -1530,7 +1564,9 @@ function receiptThread(transfer) {
       marker.lastChild.setAttribute('aria-hidden', 'true');
       if (!hasGaps) setupRegistrationDrag(marker, transfer, checkpoints.get(receipt.id), receipt.id);
       marker.addEventListener('click', () => notify(hasGaps ? 'این نشان پایان بخش ثبت‌شده است.' : 'برای جابه‌جایی نشان ثبت، آن را نگه دارید و بین فیش‌ها بکشید.'));
-      fragment.append(marker);
+      const group = node('div', undefined, 'registration-marker-row');
+      group.append(marker, registrationDeleteButton(transfer, receipt));
+      fragment.append(group);
       return fragment;
     }, dayKey.format(new Date(transfer.created))));
   }
@@ -2572,11 +2608,20 @@ bindForm(receiptEditForm, async data => {
 });
 bindForm($('#delete-form'), async () => {
   const action = deleting;
-  if (action.resource === 'receipt-batch') {
+  if (action.resource === 'registration-checkpoint') {
+    await api('transfers/' + action.transferId + '/system-registration', {
+      registered: false, receiptIds: action.receiptIds, removeCheckpointId: action.receiptId,
+    }, 'PATCH');
+  } else if (action.resource === 'receipt-batch') {
     await api('transfers/' + action.transferId + '/receipts/delete', { receiptIds: action.ids });
   } else await api(action.resource + '/' + action.item.id, {}, 'DELETE');
   return action;
 }, async action => {
+  if (action.resource === 'registration-checkpoint') {
+    await refreshSavedDetail(action.transferId);
+    notify('نشان ثبت در سیستم حذف شد.');
+    return;
+  }
   if (action.resource === 'receipt-batch') {
     if (selected === action.transferId) {
       changeReceiptSelectionMode(false);

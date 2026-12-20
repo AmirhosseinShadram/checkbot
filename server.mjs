@@ -947,7 +947,7 @@ async function route(request, response, path) {
   }
   const registrationPath = path.match(/^\/api\/transfers\/(\d{1,15})\/system-registration$/);
   if (method === 'PATCH' && registrationPath) {
-    const { registered, receiptIds, throughReceiptId, moveCheckpointId } = await authorizedBody(128 * 1024);
+    const { registered, receiptIds, throughReceiptId, moveCheckpointId, removeCheckpointId } = await authorizedBody(128 * 1024);
     if (typeof registered !== 'boolean') fail(400, 'وضعیت ثبت در سیستم نامعتبر است.');
     return transaction(() => {
       const id = Number(registrationPath[1]);
@@ -965,6 +965,28 @@ async function route(request, response, path) {
         }
       }
       const chronological = active.toSorted((a, b) => a.created.localeCompare(b.created) || a.id - b.id);
+      if (removeCheckpointId !== undefined) {
+        if (registered || !receiptIds || !Number.isSafeInteger(removeCheckpointId) || removeCheckpointId < 1
+            || moveCheckpointId !== undefined || throughReceiptId !== undefined) fail(400, 'نشان ثبت نامعتبر است.');
+        const index = chronological.findIndex(row => row.id === removeCheckpointId && row.registration_checkpoint && row.system_registered);
+        if (index < 0) fail(409, 'نشان ثبت تغییر کرده است. حواله را دوباره باز کنید.');
+        if (chronological[index + 1]?.system_registered) {
+          // A later marker in this registered run still confirms these receipts.
+          run('UPDATE receipts SET registration_checkpoint = 0 WHERE id = ? AND shop_id = ?', removeCheckpointId, shop);
+        } else {
+          // Undo only the stage ending at this marker, not independent later runs.
+          let first = index;
+          while (first > 0 && chronological[first - 1].system_registered && !chronological[first - 1].registration_checkpoint) first--;
+          for (const row of chronological.slice(first, index + 1)) {
+            run('UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE id = ? AND shop_id = ?', row.id, shop);
+            row.system_registered = 0;
+          }
+        }
+        ensureRegistrationCheckpoints(db, shop, id);
+        const complete = chronological.length > 0 && chronological.every(row => row.system_registered);
+        run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(complete), id, shop);
+        return { registered: complete };
+      }
       if (throughReceiptId !== undefined && throughReceiptId !== null
           && (!registered || !Number.isSafeInteger(throughReceiptId) || !receiptIds)) fail(400, 'محل ثبت در سیستم نامعتبر است.');
       if (throughReceiptId === null && registered) fail(400, 'محل ثبت در سیستم نامعتبر است.');
