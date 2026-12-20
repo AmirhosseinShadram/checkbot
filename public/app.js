@@ -201,8 +201,8 @@ function setupAmountKeypad(input) {
     }
 
     const { value, selectionStart, selectionEnd } = input;
-    let start = selectionStart;
-    let end = selectionEnd;
+    let start = selectionStart ?? value.length;
+    let end = selectionEnd ?? start;
     let text = key;
     if (key === 'delete') {
       if (start === end) start = Math.max(0, start - 1);
@@ -219,6 +219,7 @@ function setupAmountKeypad(input) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  let pressedTouch = null;
   const keys = ['۷', '۸', '۹', 'delete', '۴', '۵', '۶', '۱', '۲', '۳', '.', '۰'];
   if (!receiptSubmit) keys.push('done');
   for (const key of keys) {
@@ -228,10 +229,41 @@ function setupAmountKeypad(input) {
     if (key === '۰') button.classList.add('amount-keypad-zero');
     if (key === 'delete') button.setAttribute('aria-label', 'حذف رقم');
     if (key === '.') button.setAttribute('aria-label', 'نقطه');
-    button.addEventListener('click', () => enterKey(key));
+    let touchClickUntil = 0;
+    // Safari may blur the readonly amount input before dispatching a click.
+    // Consume the touch directly and leave click available for mouse/keyboard.
+    button.addEventListener('touchstart', event => {
+      if (event.touches.length !== 1 || !event.cancelable) return;
+      event.preventDefault();
+      pressedTouch = { button, id: event.changedTouches[0].identifier };
+    }, { passive: false });
+    button.addEventListener('touchend', event => {
+      if (pressedTouch?.button !== button) return;
+      const touch = [...event.changedTouches].find(item => item.identifier === pressedTouch.id);
+      if (!touch) return;
+      pressedTouch = null;
+      if (event.cancelable) event.preventDefault();
+      touchClickUntil = performance.now() + 700;
+      const rect = button.getBoundingClientRect();
+      if (touch.clientX < rect.left || touch.clientX > rect.right
+          || touch.clientY < rect.top || touch.clientY > rect.bottom) return;
+      if (key !== 'done' && document.activeElement !== input) {
+        input.focus({ preventScroll: true });
+        showKeypad();
+      }
+      enterKey(key);
+    }, { passive: false });
+    button.addEventListener('touchcancel', () => {
+      if (pressedTouch?.button === button) pressedTouch = null;
+    });
+    button.addEventListener('click', event => {
+      if (event.detail > 0 && performance.now() < touchClickUntil) return;
+      enterKey(key);
+    });
     keypad.append(button);
   }
   keypad.addEventListener('pointerdown', event => event.preventDefault());
+  keypad.addEventListener('mousedown', event => event.preventDefault());
   input.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     let key = event.key;
@@ -252,6 +284,7 @@ function setupAmountKeypad(input) {
   input.addEventListener('focus', showKeypad);
   input.addEventListener('click', showKeypad);
   entry.addEventListener('focusout', event => {
+    if (pressedTouch) return;
     if (!entry.contains(event.relatedTarget) || (receiptSubmit && event.relatedTarget === form.elements.trackingCode)) {
       hideKeypad();
     }
