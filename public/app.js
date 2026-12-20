@@ -52,6 +52,21 @@ document.addEventListener('pointerdown', event => {
   touchNavigation = event.pointerType === 'touch' || event.pointerType === 'pen';
 }, { capture: true });
 document.addEventListener('keydown', () => { touchNavigation = false; }, { capture: true });
+// iOS Safari can ignore the viewport's zoom limits. Block only multi-touch
+// zoom gestures; leave single-finger scrolling, taps and form editing intact.
+if (/iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+  const preventZoom = event => { if (event.cancelable) event.preventDefault(); };
+  for (const type of ['gesturestart', 'gesturechange']) {
+    document.addEventListener(type, preventZoom, { passive: false, capture: true });
+  }
+  const preventPinch = event => {
+    if (event.touches.length > 1) preventZoom(event);
+  };
+  for (const type of ['touchstart', 'touchmove']) {
+    document.addEventListener(type, preventPinch, { passive: false, capture: true });
+  }
+}
 const tapAnimations = new WeakMap();
 const screens = [...workspace.querySelectorAll(':scope > main')];
 const routes = new Map([

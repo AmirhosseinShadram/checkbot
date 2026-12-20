@@ -1672,3 +1672,27 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 }
 .amount-entry input[inputmode="none"] { font-size: max(1rem, 16px); }
 .receipt-form:has(input[inputmode="none"]) { grid-template-columns: minmax(0, 1fr); }
+
+
+/* Keep touch devices at the layout scale and prevent Safari's input auto-zoom. */
+@media (pointer: coarse) {
+  html {
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  :root :is(input, textarea, select) { font-size: max(1rem, 16px); }
+}
+
+/* Mobile navigation fades in without scaling the page or its content. */
+@media (pointer: coarse) and (prefers-reduced-motion: no-preference) {
+  .screen-enter:not(#ledger, #detail, #backup, #daily, #reports, #report-day),
+  #ledger.screen-enter > #transfers,
+  #detail.screen-enter .receipt-thread,
+  #backup.screen-enter > :is(header, #backup-results),
+  #daily.screen-enter > :is(header, #daily-results),
+  #reports.screen-enter > :is(header, #report-days),
+  #report-day.screen-enter > :is(header, #report-day-results) {
+    animation: screen-enter 240ms ease-out;
+  }
+}
