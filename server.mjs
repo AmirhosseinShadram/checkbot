@@ -964,6 +964,7 @@ async function route(request, response, path) {
           fail(409, 'فهرست فیش‌ها تغییر کرده است. ابتدا حواله را دوباره باز کنید.');
         }
       }
+      const registrationResult = registered => ({ registered, transfer: transferRows(user, false, id)[0] });
       const chronological = active.toSorted((a, b) => a.created.localeCompare(b.created) || a.id - b.id);
       if (removeCheckpointId !== undefined) {
         if (registered || !receiptIds || !Number.isSafeInteger(removeCheckpointId) || removeCheckpointId < 1
@@ -977,15 +978,18 @@ async function route(request, response, path) {
           // Undo only the stage ending at this marker, not independent later runs.
           let first = index;
           while (first > 0 && chronological[first - 1].system_registered && !chronological[first - 1].registration_checkpoint) first--;
-          for (const row of chronological.slice(first, index + 1)) {
-            run('UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE id = ? AND shop_id = ?', row.id, shop);
-            row.system_registered = 0;
-          }
+          const start = chronological[first], end = chronological[index];
+          run(`UPDATE receipts SET system_registered = 0, registration_checkpoint = 0
+            WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL
+              AND (created > ? OR (created = ? AND id >= ?))
+              AND (created < ? OR (created = ? AND id <= ?))`,
+            id, shop, start.created, start.created, start.id, end.created, end.created, end.id);
+          for (let i = first; i <= index; i++) chronological[i].system_registered = 0;
         }
         ensureRegistrationCheckpoints(db, shop, id);
         const complete = chronological.length > 0 && chronological.every(row => row.system_registered);
         run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(complete), id, shop);
-        return { registered: complete };
+        return registrationResult(complete);
       }
       if (throughReceiptId !== undefined && throughReceiptId !== null
           && (!registered || !Number.isSafeInteger(throughReceiptId) || !receiptIds)) fail(400, 'محل ثبت در سیستم نامعتبر است.');
@@ -1009,7 +1013,7 @@ async function route(request, response, path) {
           run('UPDATE receipts SET registration_checkpoint = 0 WHERE id = ? AND shop_id = ?', moveCheckpointId, shop);
           run('UPDATE receipts SET registration_checkpoint = 1 WHERE id = ? AND shop_id = ?', boundary.id, shop);
           ensureRegistrationCheckpoints(db, shop, id);
-          return { registered: Boolean(transfer.system_registered) };
+          return registrationResult(Boolean(transfer.system_registered));
         }
         if (position < previous) fail(400, 'نشان را از نشان قبلی عقب‌تر نبرید.');
         run('UPDATE receipts SET registration_checkpoint = 0 WHERE id = ? AND shop_id = ?', moveCheckpointId, shop);
@@ -1026,7 +1030,7 @@ async function route(request, response, path) {
       }
       const complete = position > 0 && position === chronological.length;
       run('UPDATE transfers SET system_registered = ? WHERE id = ? AND shop_id = ?', Number(complete), id, shop);
-      return { registered: complete };
+      return registrationResult(complete);
     });
   }
   const transferPath = path.match(/^\/api\/transfers\/(\d{1,15})$/);

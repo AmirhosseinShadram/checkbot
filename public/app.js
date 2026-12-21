@@ -1339,59 +1339,81 @@ const receiptSort = $('#receipt-sort');
 
 const registrationSaving = new Set();
 
+function setRegistrationBusy(transferId, busy) {
+  if (busy) registrationSaving.add(transferId);
+  else registrationSaving.delete(transferId);
+  if (workspacePath !== '/' || selected !== transferId) return;
+  const conversation = $('#conversation');
+  for (const control of conversation.querySelectorAll('.system-registration, .receipt-registration-boundary, .registration-marker-delete')) {
+    control.disabled = busy || (control.classList.contains('system-registration')
+      && !conversation.querySelector('[data-receipt]'));
+  }
+}
+
+async function mutateRegistration(transferId, data) {
+  if (registrationSaving.has(transferId)) throw new Error('در حال ذخیرهٔ نشان قبلی…');
+  const sequence = detailRefreshSequence;
+  const previousFocus = document.activeElement;
+  const restoreFocus = desktopKeyboard && previousFocus?.matches('.system-registration, .receipt-registration-boundary');
+  setRegistrationBusy(transferId, true);
+  try {
+    const result = await api('transfers/' + transferId + '/system-registration', data, 'PATCH');
+    if (workspacePath !== '/' || selected !== transferId || navigation) return;
+    if (sequence !== detailRefreshSequence || !result.transfer) {
+      // A concurrent edit or an older server may require a fresh authoritative snapshot.
+      await refreshSavedDetail(transferId);
+    } else {
+      ++detailRefreshSequence;
+      try {
+        applyRegistrationUpdate(result.transfer);
+      } catch {
+        // The write succeeded; recover the screen without repeating it.
+        await refreshSavedDetail(transferId);
+      }
+    }
+  } finally {
+    setRegistrationBusy(transferId, false);
+    if (restoreFocus && workspacePath === '/' && selected === transferId && !navigation
+        && (document.activeElement === document.body || document.activeElement === previousFocus)) {
+      const row = $('#conversation .receipt-thread [data-receipt="' + Number(data.throughReceiptId) + '"]');
+      const marker = row?.nextElementSibling?.matches('.registration-marker-row') ? row.nextElementSibling.querySelector('.receipt-registration-boundary') : null;
+      (marker ?? $('.system-registration'))?.focus({ preventScroll: true });
+    }
+  }
+}
+
 async function saveRegistration(transfer, position, moveCheckpointId) {
   if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
   const chronological = transfer.receipts.toSorted(byRegistration);
   if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
   const latest = chronological.findLastIndex(receipt => receipt.registration_checkpoint) + 1;
-  if (position < latest && (moveCheckpointId === undefined || chronological[latest - 1]?.id === moveCheckpointId)) {
+  const removesMarker = position < latest && (moveCheckpointId === undefined || position === 0
+    || Boolean(chronological[position - 1]?.registration_checkpoint));
+  if (removesMarker) {
     if (!await confirmStatusChange('لغو ثبت در سیستم',
       'وضعیت ثبت فیش‌های این مرحله تغییر می‌کند. هیچ فیش یا حواله‌ای حذف نمی‌شود.', 'تأیید لغو ثبت')) return;
     if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
   }
-  registrationSaving.add(transfer.id);
-  const activeField = document.activeElement?.matches('#conversation .receipt-form input') ? document.activeElement : null;
-  const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary, .registration-marker-delete')];
-  for (const control of controls) control.disabled = true;
-  let saved = false;
   try {
-    await api('transfers/' + transfer.id + '/system-registration', {
+    await mutateRegistration(transfer.id, {
       registered: position > 0,
       throughReceiptId: position > 0 ? chronological[position - 1].id : null,
       receiptIds: chronological.map(receipt => receipt.id),
       moveCheckpointId,
-    }, 'PATCH');
-    saved = true;
-    if (workspacePath === '/' && selected === transfer.id) {
-      await refreshDetailTransfer(transfer.id);
-      if (workspacePath === '/' && selected === transfer.id) {
-        const focused = document.activeElement;
-        if (focused?.matches('#conversation .receipt-form input')) {
-          scheduleReceiptRegistrationReveal();
-        } else if (activeField?.isConnected && (focused === document.body || !focused?.isConnected)) {
-          activeField.focus({ preventScroll: true });
-          scheduleReceiptRegistrationReveal();
-        } else if (!activeField) {
-          ([...document.querySelectorAll('.receipt-registration-boundary')].at(-1) ?? $('.system-registration'))?.focus({ preventScroll: true });
-        }
-      }
-    }
+    });
   } catch (issue) {
-    notify(saved ? 'وضعیت ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.' : issue.message);
-    if (!saved) for (const control of controls) control.disabled = !chronological.length;
-  } finally {
-    registrationSaving.delete(transfer.id);
+    if (issue.name !== 'AbortError') notify(issue.message);
   }
 }
 
 // A long press enters drag mode; a regular tap keeps its original action.
 // Only the guide moves until release, so cancelling never changes stored data.
-function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpointId) {
-  const chronological = transfer.receipts.toSorted(byRegistration);
-  const checkpoints = chronological.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : []);
-  const previous = checkpoints.filter(point => point < startingPosition).at(-1) ?? 0;
-  const next = moveCheckpointId === undefined ? undefined : checkpoints.find(point => point > startingPosition);
+function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpointId, chronological = transfer.receipts.toSorted(byRegistration), checkpoints = chronological.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : [])) {
+  const index = checkpoints.indexOf(startingPosition);
+  const previous = index >= 0 ? (checkpoints[index - 1] ?? 0) : (checkpoints.at(-1) ?? 0);
+  const next = moveCheckpointId === undefined ? undefined : checkpoints[index + 1];
   const min = moveCheckpointId === undefined ? (checkpoints.at(-1) ?? 0) : previous + (next !== undefined ? 1 : 0);
+  control.disabled = registrationSaving.has(transfer.id) || !transfer.receipts.length;
   const max = next === undefined ? chronological.length : next - 1;
   const clamp = position => Math.max(min, Math.min(max, position));
   control.classList.toggle('registration-draggable', receiptSort.value === 'date' && transfer.receipts.length > 0);
@@ -1406,44 +1428,73 @@ function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpoi
   function cleanup() {
     clearTimeout(hold);
     cancelAnimationFrame(frame);
+    frame = 0;
     guide?.remove();
     guide = null;
     control.classList.remove('registration-dragging');
     gesture = null;
   }
 
+  function hitPosition(rows, y) {
+    let low = 0, high = rows.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const rect = rows[mid].getBoundingClientRect();
+      if (y < (rect.top + rect.bottom) / 2) high = mid;
+      else low = mid + 1;
+    }
+    return clamp(low);
+  }
+
+  function queueDraw() {
+    if (!frame) frame = requestAnimationFrame(draw);
+  }
+
   function draw() {
+    frame = 0;
     if (!gesture?.active) return;
     if (!control.isConnected || !canDrag() || document.visibilityState === 'hidden') {
       cleanup();
       return;
     }
-    const thread = $('#conversation .receipt-thread');
-    const rows = [...thread.querySelectorAll(':scope > [data-receipt]')];
-    if (!rows.length) { cleanup(); return; }
+    const thread = gesture.thread;
+    const rows = gesture.rows;
+    if (!thread?.isConnected || !rows.length) { cleanup(); return; }
     const viewport = window.visualViewport;
     const top = Math.max(viewport?.offsetTop ?? 0, $('#detail .thread-header').getBoundingClientRect().bottom);
     const bottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight);
     const formTop = $('#conversation .receipt-form')?.getBoundingClientRect().top ?? bottom;
     const floor = Math.max(top + 50, Math.min(bottom - 35, formTop));
     const y = gesture.y;
+    const before = window.scrollY;
     if (gesture.moved) {
       if (y < top + 60) window.scrollBy(0, -Math.min(18, Math.ceil((top + 60 - y) / 4)));
       else if (y > floor - 60) window.scrollBy(0, Math.min(18, Math.ceil((y - floor + 60) / 4)));
     }
-
-    const rects = rows.map(row => row.getBoundingClientRect());
-    let position = rects.findIndex(rect => y < (rect.top + rect.bottom) / 2);
-    if (position < 0) position = rects.length;
-    position = clamp(position);
-    gesture.position = position;
-    const location = position ? rects[position - 1].bottom + 4 : rects[0].top - 4;
+    const position = hitPosition(rows, y);
+    const rect = rows[position ? position - 1 : 0].getBoundingClientRect();
+    const location = position ? rect.bottom + 4 : rect.top - 4;
     const bounds = thread.getBoundingClientRect();
     guide.style.left = bounds.left + 'px';
     guide.style.width = bounds.width + 'px';
     guide.style.top = Math.min(floor - 12, Math.max(top + 12, location)) + 'px';
-    guide.textContent = position ? 'ثبت تا اینجا · ' + number.format(position) + ' فیش' : 'هیچ فیشی ثبت نشده';
-    frame = requestAnimationFrame(draw);
+    if (gesture.position !== position || !guide.textContent) {
+      guide.textContent = position ? 'ثبت تا اینجا · ' + number.format(position) + ' فیش' : 'هیچ فیشی ثبت نشده';
+    }
+    gesture.position = position;
+    if (window.scrollY !== before) queueDraw();
+  }
+
+  function startDrag() {
+    if (!gesture || !canDrag()) return;
+    gesture.thread = $('#conversation .receipt-thread');
+    gesture.rows = [...gesture.thread.querySelectorAll(':scope > [data-receipt]')];
+    gesture.active = true;
+    control.classList.add('registration-dragging');
+    guide = node('div', undefined, 'registration-drag-guide');
+    guide.setAttribute('aria-hidden', 'true');
+    document.body.append(guide);
+    queueDraw();
   }
 
   control.addEventListener('pointerdown', event => {
@@ -1455,38 +1506,30 @@ function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpoi
     gesture = { id: event.pointerId, x: event.clientX, startY: event.clientY, y: event.clientY,
       position: startingPosition, active: false, moved: false };
     control.setPointerCapture(event.pointerId);
-    hold = setTimeout(() => {
-      if (!gesture || !canDrag()) return;
-      gesture.active = true;
-      control.classList.add('registration-dragging');
-      guide = node('div', undefined, 'registration-drag-guide');
-      guide.setAttribute('aria-hidden', 'true');
-      document.body.append(guide);
-      draw();
-    }, 350);
+    gesture.direct = event.pointerType === 'mouse' || Boolean(event.target.closest?.('.registration-grip'));
+    if (!gesture.direct) hold = setTimeout(startDrag, 180);
   });
   control.addEventListener('pointermove', event => {
     if (!gesture || event.pointerId !== gesture.id) return;
     gesture.y = event.clientY;
-    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.startY) > 10) {
+    if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.startY) > (gesture.direct ? 4 : 10)) {
       gesture.moved = true;
-      if (!gesture.active) clearTimeout(hold);
+      if (!gesture.active) {
+        clearTimeout(hold);
+        if (gesture.direct) startDrag();
+      }
     }
-    if (gesture.active) event.preventDefault();
+    if (gesture.active) {
+      event.preventDefault();
+      queueDraw();
+    }
   });
   control.addEventListener('pointerup', event => {
     if (!gesture || event.pointerId !== gesture.id) return;
     const { active, moved } = gesture;
     let position = gesture.position;
     const shouldSave = active && moved && control.isConnected && canDrag();
-    if (shouldSave) {
-      const rows = [...$('#conversation .receipt-thread').querySelectorAll(':scope > [data-receipt]')];
-      const index = rows.findIndex(row => {
-        const rect = row.getBoundingClientRect();
-        return event.clientY < (rect.top + rect.bottom) / 2;
-      });
-      position = clamp(index < 0 ? rows.length : index);
-    }
+    if (shouldSave) position = hitPosition(gesture.rows, event.clientY);
     if (active || moved) suppressUntil = performance.now() + 700;
     cleanup();
     if (control.hasPointerCapture(event.pointerId)) control.releasePointerCapture(event.pointerId);
@@ -1544,16 +1587,50 @@ function registrationDeleteButton(transfer, receipt) {
   return button;
 }
 
-function receiptThread(transfer) {
-  const thread = node('div', undefined, 'receipt-thread');
+// Keep receipt elements, selection and text intact; only rebuild registration decorations.
+function paintReceiptRegistration(thread, transfer) {
   const byAmount = receiptSort.value !== 'date';
   const chronological = transfer.receipts.toSorted(byRegistration);
   const firstPending = chronological.findIndex(receipt => !receipt.system_registered);
   const confirmedCount = firstPending < 0 ? chronological.length : firstPending;
   const checkpoints = new Map(chronological.flatMap((receipt, index) =>
     receipt.registration_checkpoint ? [[receipt.id, index + 1]] : []));
+  const positions = [...checkpoints.values()];
   const hasGaps = chronological.slice(confirmedCount).some(receipt => receipt.system_registered);
   const individual = byAmount || hasGaps;
+  const receipts = new Map(transfer.receipts.map(receipt => [receipt.id, receipt]));
+  for (const old of thread.querySelectorAll('.registration-marker-row, .registration-label-with-delete, .receipt-registration-label')) old.remove();
+  for (const entry of thread.querySelectorAll(':scope > [data-receipt]')) {
+    const receipt = receipts.get(Number(entry.dataset.receipt));
+    if (!receipt) continue;
+    if (individual && receipt.system_registered) {
+      const label = node('span', receipt.registration_checkpoint && byAmount
+        ? '✓ نشان ثبت در سیستم (ترتیب زمانی)' : '✓ ثبت‌شده در سیستم', 'receipt-registration-label');
+      if (byAmount && receipt.registration_checkpoint) {
+        const group = node('div', undefined, 'registration-label-with-delete');
+        group.append(label, registrationDeleteButton(transfer, receipt));
+        entry.querySelector('.receipt-date')?.before(group);
+      } else if (byAmount) entry.querySelector('.receipt-date')?.before(label);
+      else entry.append(label);
+    }
+    if (byAmount || !checkpoints.has(receipt.id)) continue;
+    const marker = node('button', undefined, 'receipt-registration-boundary');
+    marker.type = 'button';
+    marker.title = hasGaps ? 'پایان یک بخش ثبت‌شده' : 'برای جابه‌جایی نشان، بکشید';
+    marker.append(node('span', hasGaps ? '✓ پایان بخش ثبت‌شده در سیستم' : '✓ تا اینجا در سیستم ثبت شده'), node('span', '⋮⋮', 'registration-grip'));
+    marker.lastChild.setAttribute('aria-hidden', 'true');
+    if (!hasGaps) setupRegistrationDrag(marker, transfer, checkpoints.get(receipt.id), receipt.id, chronological, positions);
+    marker.disabled = registrationSaving.has(transfer.id);
+    marker.addEventListener('click', () => notify(hasGaps ? 'این نشان پایان بخش ثبت‌شده است.' : 'برای جابه‌جایی نشان ثبت، آن را بین فیش‌ها بکشید.'));
+    const group = node('div', undefined, 'registration-marker-row');
+    group.append(marker, registrationDeleteButton(transfer, receipt));
+    entry.after(group);
+  }
+}
+
+function receiptThread(transfer) {
+  const thread = node('div', undefined, 'receipt-thread');
+  const byAmount = receiptSort.value !== 'date';
   const row = receipt => {
     const entry = node('div', undefined, 'receipt');
     entry.dataset.receipt = receipt.id;
@@ -1577,15 +1654,6 @@ function receiptThread(transfer) {
         if (event.target !== checkbox) toggleReceiptSelection(receipt.id, !receiptSelectionIds.has(receipt.id));
       });
     }
-    if (individual && receipt.system_registered) {
-      const label = node('span', receipt.registration_checkpoint && byAmount
-        ? '✓ نشان ثبت در سیستم (ترتیب زمانی)' : '✓ ثبت‌شده در سیستم', 'receipt-registration-label');
-      if (byAmount && receipt.registration_checkpoint) {
-        const group = node('div', undefined, 'registration-label-with-delete');
-        group.append(label, registrationDeleteButton(transfer, receipt));
-        entry.append(group);
-      } else entry.append(label);
-    }
     if (byAmount) {
       const date = node('div', undefined, 'receipt-date');
       date.append(pairedDates(new Date(receipt.created), dayLabel));
@@ -1602,24 +1670,9 @@ function receiptThread(transfer) {
     });
     thread.append(...sorted.map(row));
   } else {
-    thread.append(datedEntries(transfer.receipts, receipt => {
-      const entry = row(receipt);
-      if (!checkpoints.has(receipt.id)) return entry;
-      const fragment = document.createDocumentFragment();
-      fragment.append(entry);
-      const marker = node('button', undefined, 'receipt-registration-boundary');
-      marker.type = 'button';
-      marker.title = hasGaps ? 'پایان یک بخش ثبت‌شده' : 'برای جابه‌جایی نشان، نگه دارید و بکشید';
-      marker.append(node('span', hasGaps ? '✓ پایان بخش ثبت‌شده در سیستم' : '✓ تا اینجا در سیستم ثبت شده'), node('span', '⋮⋮', 'registration-grip'));
-      marker.lastChild.setAttribute('aria-hidden', 'true');
-      if (!hasGaps) setupRegistrationDrag(marker, transfer, checkpoints.get(receipt.id), receipt.id);
-      marker.addEventListener('click', () => notify(hasGaps ? 'این نشان پایان بخش ثبت‌شده است.' : 'برای جابه‌جایی نشان ثبت، آن را نگه دارید و بین فیش‌ها بکشید.'));
-      const group = node('div', undefined, 'registration-marker-row');
-      group.append(marker, registrationDeleteButton(transfer, receipt));
-      fragment.append(group);
-      return fragment;
-    }, dayKey.format(new Date(transfer.created))));
+    thread.append(datedEntries(transfer.receipts, row, dayKey.format(new Date(transfer.created))));
   }
+  paintReceiptRegistration(thread, transfer);
   return thread;
 }
 
@@ -1630,6 +1683,33 @@ receiptSort.addEventListener('change', () => {
     $('.system-registration')?.classList.toggle('registration-draggable', receiptSort.value === 'date' && transfer.receipts.length > 0);
   }
 });
+
+function createRegistrationControl(transfer) {
+  const registration = node('button', undefined, 'system-registration');
+  const mark = node('span', transfer.system_registered ? '✓' : '', 'system-registration-mark');
+  mark.setAttribute('aria-hidden', 'true');
+  const previousRegistration = transfer.receipts.some(receipt => receipt.system_registered);
+  registration.append(mark, node('span', transfer.system_registered ? 'ثبت‌شده در سیستم'
+    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم' : 'ثبت در سیستم'));
+  registration.type = 'button';
+  registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
+  registration.title = transfer.system_registered ? 'لغو آخرین مرحله ثبت در سیستم؛ نشان‌های قبلی حفظ می‌شوند'
+    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم؛ نشان قبلی تا زمان تأیید باقی می‌ماند'
+    : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
+  registration.disabled = !transfer.receipts.length;
+  if (!transfer.receipts.length) registration.title = 'ابتدا حداقل یک فیش ثبت کنید';
+  const grip = node('span', '⋮⋮', 'registration-grip');
+  grip.setAttribute('aria-hidden', 'true');
+  registration.append(grip);
+  const ordered = transfer.receipts.toSorted(byRegistration);
+  const checkpoints = ordered.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : []);
+  const latestCheckpoint = checkpoints.at(-1);
+  setupRegistrationDrag(registration, transfer, transfer.receipts.length,
+    transfer.system_registered && latestCheckpoint ? ordered[latestCheckpoint - 1].id : undefined, ordered, checkpoints);
+  registration.addEventListener('click', () => saveRegistration(transfer,
+    transfer.system_registered ? (checkpoints.at(-2) ?? 0) : ordered.length));
+  return registration;
+}
 
 function renderDetail() {
   if (workspacePath !== '/') return;
@@ -1658,29 +1738,7 @@ function renderDetail() {
     card.tabIndex = 0;
     card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
   }
-  const registration = node('button', undefined, 'system-registration');
-  const mark = node('span', transfer.system_registered ? '✓' : '', 'system-registration-mark');
-  mark.setAttribute('aria-hidden', 'true');
-  const previousRegistration = transfer.receipts.some(receipt => receipt.system_registered);
-  registration.append(mark, node('span', transfer.system_registered ? 'ثبت‌شده در سیستم'
-    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم' : 'ثبت در سیستم'));
-  registration.type = 'button';
-  registration.setAttribute('aria-pressed', String(Boolean(transfer.system_registered)));
-  registration.title = transfer.system_registered ? 'لغو آخرین مرحله ثبت در سیستم؛ نشان‌های قبلی حفظ می‌شوند'
-    : previousRegistration ? 'ثبت فیش‌های جدید در سیستم؛ نشان قبلی تا زمان تأیید باقی می‌ماند'
-    : 'تأیید ثبت همهٔ فیش‌ها در سیستم';
-  registration.disabled = !transfer.receipts.length;
-  if (!transfer.receipts.length) registration.title = 'ابتدا حداقل یک فیش ثبت کنید';
-  const grip = node('span', '⋮⋮', 'registration-grip');
-  grip.setAttribute('aria-hidden', 'true');
-  registration.append(grip);
-  const ordered = transfer.receipts.toSorted(byRegistration);
-  const checkpoints = ordered.flatMap((receipt, index) => receipt.registration_checkpoint ? [index + 1] : []);
-  const latestCheckpoint = checkpoints.at(-1);
-  setupRegistrationDrag(registration, transfer, transfer.receipts.length,
-    transfer.system_registered && latestCheckpoint ? ordered[latestCheckpoint - 1].id : undefined);
-  registration.addEventListener('click', () => saveRegistration(transfer,
-    transfer.system_registered ? (checkpoints.at(-2) ?? 0) : ordered.length));
+  const registration = createRegistrationControl(transfer);
   const messages = [dateDivider(transfer.created), preview, receiptThread(transfer), registration];
   if (existingForm?.dataset.transferId === String(transfer.id)) {
     for (const child of [...conversation.children]) {
@@ -1900,6 +1958,39 @@ async function refreshDetailTransfer(transferId) {
   if (index < 0) return;
   transfers[index] = updated;
   renderDetail();
+}
+
+function registrationOnlyChanged(before, after) {
+  const withoutStatus = (key, value) => ['system_registered', 'registration_checkpoint'].includes(key) ? undefined : value;
+  return JSON.stringify(before, withoutStatus) === JSON.stringify(after, withoutStatus);
+}
+
+function applyRegistrationUpdate(updated) {
+  const current = transfers.find(transfer => transfer.id === updated.id);
+  if (!current) return;
+  const statusOnly = registrationOnlyChanged(current, updated);
+  Object.assign(current, updated);
+  const thread = $('#conversation .receipt-thread');
+  if (!thread || !statusOnly) { renderDetail(); return; }
+  const editing = nativeReceiptFieldFocused() || (mobileReceiptView.matches
+    && (document.activeElement?.matches('.receipt-form input') || receiptDetail.classList.contains('receipt-text-editing')));
+  const top = $('#detail .thread-header').getBoundingClientRect().bottom;
+  const anchor = !editing && [...thread.querySelectorAll(':scope > [data-receipt]')]
+    .find(row => row.getBoundingClientRect().bottom > top);
+  const anchorTop = anchor ? anchor.getBoundingClientRect().top : 0;
+  const card = $('#conversation .original-message');
+  card.classList.toggle('is-system-registered', Boolean(current.system_registered));
+  const message = card.querySelector('.transfer-message');
+  const label = message.querySelector('.system-registered-label');
+  if (current.system_registered && !label) {
+    message.querySelector('.transfer-progress').before(node('span', '✓ ثبت‌شده در سیستم', 'system-registered-label'));
+  } else if (!current.system_registered) label?.remove();
+  paintReceiptRegistration(thread, current);
+  $('.system-registration').replaceWith(createRegistrationControl(current));
+  if (anchor?.isConnected && !nativeReceiptFieldFocused()) {
+    const delta = anchor.getBoundingClientRect().top - anchorTop;
+    if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+  }
 }
 
 async function refreshSavedDetail(transferId) {
@@ -2749,16 +2840,15 @@ bindForm(receiptEditForm, async data => {
 bindForm($('#delete-form'), async () => {
   const action = deleting;
   if (action.resource === 'registration-checkpoint') {
-    await api('transfers/' + action.transferId + '/system-registration', {
+    await mutateRegistration(action.transferId, {
       registered: false, receiptIds: action.receiptIds, removeCheckpointId: action.receiptId,
-    }, 'PATCH');
+    });
   } else if (action.resource === 'receipt-batch') {
     await api('transfers/' + action.transferId + '/receipts/delete', { receiptIds: action.ids });
   } else await api(action.resource + '/' + action.item.id, {}, 'DELETE');
   return action;
 }, async action => {
   if (action.resource === 'registration-checkpoint') {
-    await refreshSavedDetail(action.transferId);
     notify('نشان ثبت در سیستم حذف شد.');
     return;
   }

@@ -499,17 +499,21 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.deepEqual(persistedCheckpoints.receipts.map(row => row.registration_checkpoint), [1, 0, 1, 1]);
 
     // Move an earlier marker without undoing later registrations.
-    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+    const moveResult = (await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
       registered: true, throughReceiptId: checkpointIds[1], receiptIds: checkpointIds, moveCheckpointId: checkpointIds[0],
-    } });
+    } })).body;
     const movedCheckpoint = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(moveResult.transfer, movedCheckpoint, 'PATCH returns authoritative transfer without a second request');
+    assert.equal(moveResult.registered, true);
     assert.deepEqual(movedCheckpoint.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 1]);
     assert.deepEqual(movedCheckpoint.receipts.map(row => row.system_registered), [1, 1, 1, 1]);
     // Removing the newest marker preserves the preceding checkpoint and its receipts.
-    await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
+    const deleteResult = (await request(partialPath + '/system-registration', { cookie: admin.cookie, method: 'PATCH', data: {
       registered: false, receiptIds: checkpointIds, removeCheckpointId: checkpointIds[3],
-    } });
+    } })).body;
     const removedNewest = (await request(partialPath, { cookie: admin.cookie })).body;
+    assert.deepEqual(deleteResult.transfer, removedNewest);
+    assert.equal(deleteResult.registered, false);
     assert.equal(removedNewest.system_registered, 0);
     assert.deepEqual(removedNewest.receipts.map(row => row.registration_checkpoint), [0, 1, 1, 0]);
     assert.deepEqual(removedNewest.receipts.map(row => row.system_registered), [1, 1, 1, 0]);
