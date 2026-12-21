@@ -1782,7 +1782,29 @@ function toggleReceiptSelection(id, checked) {
   updateReceiptSelection();
 }
 
+// Remember a visible receipt relative to the sticky header. Selection mode
+// changes the toolbar height and the receipt rows, not the user's position.
+function receiptSelectionAnchor() {
+  if (window.scrollY <= 0 || (mobileReceiptView.matches
+      && (nativeReceiptFieldFocused() || receiptDetail.classList.contains('receipt-text-editing')))) return null;
+  const top = $('#detail .thread-header').getBoundingClientRect().bottom;
+  const rows = [...$('#conversation').querySelectorAll('.receipt-thread > [data-receipt]')];
+  const row = rows.find(item => item.getBoundingClientRect().bottom > top);
+  if (!row || row.getBoundingClientRect().top >= window.innerHeight) return null;
+  return { id: row.dataset.receipt, offset: row.getBoundingClientRect().top - top };
+}
+
+function restoreReceiptSelectionAnchor(anchor) {
+  if (!anchor) return;
+  const row = $('#conversation .receipt-thread > [data-receipt="' + anchor.id + '"]');
+  if (!row) return;
+  const top = $('#detail .thread-header').getBoundingClientRect().bottom;
+  const delta = row.getBoundingClientRect().top - top - anchor.offset;
+  if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+}
+
 function changeReceiptSelectionMode(active, firstId = null) {
+  const anchor = receiptSelectionAnchor();
   resetReceiptSelection();
   if (active && selected !== null) {
     receiptSelectionTransfer = selected;
@@ -1791,6 +1813,7 @@ function changeReceiptSelectionMode(active, firstId = null) {
   const transfer = transfers.find(item => item.id === selected);
   if (transfer) $('#conversation .receipt-thread')?.replaceWith(receiptThread(transfer));
   updateReceiptSelection();
+  restoreReceiptSelectionAnchor(anchor);
 }
 
 $('#receipt-select-mode').addEventListener('click', () => changeReceiptSelectionMode(true));

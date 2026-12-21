@@ -548,14 +548,25 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   border-radius: 50%;
 }
 .thread-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   min-height: 62px;
   padding: 8px var(--page-gutter);
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
+.thread-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.thread-heading .back { flex: none; }
 .thread-header h1 { font-size: 0.9375rem; }
 .receipt-tools {
   display: flex;
@@ -566,13 +577,6 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   padding: 8px var(--page-gutter) 0;
 }
 .receipt-tools:not(:has(> :not([hidden]))) { display: none; }
-.receipt-tools:has(.is-selecting) {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding-block: 8px;
-  background: var(--canvas);
-}
 .receipt-sort {
   display: flex;
   flex: 1 1 0;
@@ -1659,17 +1663,14 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   .report-filter button { grid-column: 1 / -1; justify-self: start; }
   .chat-launch { width: auto; bottom: calc(var(--bottom-nav) + 18px); }
   #workspace.has-chat-launch:has(#detail:not([hidden])) { --chat-space: 0px; }
-  .has-chat-launch #detail .receipt-tools:has(.is-selecting) { top: 64px; z-index: 1; }
   .receipt-sort select { flex: 1; width: 0; }
   .receipt-sort { gap: 5px; font-size: .8125rem; }
   #receipt-select-mode { padding-inline: 8px; font-size: .8125rem; }
   .has-chat-launch #detail .thread-header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
     padding-right: max(138px, calc(env(safe-area-inset-right, 0px) + 126px));
   }
   .has-chat-launch:has(#detail:not([hidden])) .chat-launch {
+    z-index: 3;
     inset: 9px max(var(--page-gutter), env(safe-area-inset-right, 0px)) auto auto;
   }
   #workspace.has-chat-launch ~ #status { bottom: calc(var(--bottom-nav) + 69px); }
@@ -1741,3 +1742,33 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   outline-offset: 3px;
 }
 #transfers .row { scroll-margin-block: 12px; }
+
+/* Keep selection reachable while receipts scroll; sorting stays in document flow.
+   On narrow phone screens the chat button reserves space in the title row only. */
+@media (max-width: 540px) {
+  .has-chat-launch #detail .thread-header {
+    padding-right: var(--page-gutter);
+    gap: 4px 8px;
+  }
+  .has-chat-launch #detail .thread-heading {
+    flex: 1 0 100%;
+    min-height: 44px;
+    padding-right: max(126px, calc(env(safe-area-inset-right, 0px) + 114px));
+  }
+  .has-chat-launch #detail .receipt-selection-toolbar {
+    margin-left: auto;
+  }
+  .thread-header .receipt-selection-toolbar.is-selecting {
+    padding: 4px;
+  }
+}
+
+@media (min-width: 541px) and (max-width: 680px), (min-width: 541px) and (max-width: 1000px) and (pointer: coarse) {
+  .has-chat-launch #detail .thread-header:has(.is-selecting) {
+    padding-right: var(--page-gutter);
+  }
+  .has-chat-launch #detail .thread-header:has(.is-selecting) .thread-heading {
+    flex-basis: 100%;
+    padding-right: max(126px, calc(env(safe-area-inset-right, 0px) + 114px));
+  }
+}
