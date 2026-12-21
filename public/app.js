@@ -3,7 +3,7 @@ import { contactKey, normalizeDigits } from './contact-name.js';
 import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
-import { dailyReceipts, tomanAmount } from './daily-receipts.js';
+import { dailyReceipts, tomanAmount, millionTomanAmount } from './daily-receipts.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -22,6 +22,9 @@ const useAmountKeypad = navigator.userAgentData?.mobile === true
   || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || matchMedia('(any-pointer: coarse)').matches
   || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 680);
+const desktopKeyboard = !useAmountKeypad || (matchMedia('(pointer: fine)').matches
+  && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  && !(/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 let transfers = [];
 let dailyTransfers = [];
 let shownDay = '';
@@ -732,6 +735,19 @@ function scrollToLatestTransfer() {
   window.scrollTo(0, document.documentElement.scrollHeight);
 }
 
+function confirmStatusChange(title, description, label) {
+  const dialog = $('#status-confirm-dialog');
+  if (dialog.open) return Promise.resolve(false);
+  $('#status-confirm-title').textContent = title;
+  $('#status-confirm-description').textContent = description;
+  $('#status-confirm-submit').textContent = label;
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
+    dialog.showModal();
+  });
+}
+
 function reactionBar(message, interactive = true) {
   const bar = node('span', undefined, 'reactions');
   const button = node(interactive ? 'button' : 'span', '🔥', 'reaction fire');
@@ -757,9 +773,16 @@ function reactionBar(message, interactive = true) {
   button.addEventListener('click', async event => {
     event.stopPropagation();
     const hadFocus = document.activeElement === button;
+    const active = !isActive();
+    if (button.disabled || !await confirmStatusChange(
+      active ? 'روشن کردن علامت آتش' : 'برداشتن علامت آتش',
+      active ? 'وضعیت این حواله به «فیش نمیاد» تغییر کند؟' : 'وضعیت این حواله به «فیش میاد» تغییر کند؟',
+      active ? 'روشن کردن آتش' : 'برداشتن آتش',
+    )) return;
+    if (!button.isConnected || button.disabled || active === isActive()) return;
     button.disabled = true;
     try {
-      const result = await api('reactions', { target: 'transfer', id: message.id, emoji: 'fire', active: !isActive() });
+      const result = await api('reactions', { target: 'transfer', id: message.id, emoji: 'fire', active });
       const current = transfers.find(transfer => transfer.id === message.id);
       const wasVisible = current && matchesLedgerFilter(current);
       message.heart_closed = result.active;
@@ -1030,7 +1053,7 @@ const dailyFields = {
 };
 
 async function copyDailyTotal(total) {
-  const value = tomanAmount(total, { localized: false });
+  const value = millionTomanAmount(total);
   try {
     await navigator.clipboard.writeText(value);
   } catch {
@@ -1055,7 +1078,7 @@ async function copyDailyTotal(total) {
       return;
     }
   }
-  notify('مبلغ به تومان کپی شد.');
+  notify('مبلغ به میلیون تومان کپی شد.');
 }
 
 function dailyReceiptRow({ transfer, receipt, excess }, names) {
@@ -1116,6 +1139,7 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   paidTile.append(node('bdi', tomanAmount(total)), node('span', 'تومان', 'daily-unit'));
   const meta = node('div', undefined, 'daily-summary-meta');
   const copy = node('button', 'کپی مبلغ', 'outline daily-copy');
+  copy.title = 'کپی مبلغ به میلیون تومان';
   copy.type = 'button';
   copy.addEventListener('click', () => copyDailyTotal(total));
   meta.append(node('span', number.format(count) + ' فیش', 'daily-count'), copy);
@@ -1319,6 +1343,12 @@ async function saveRegistration(transfer, position, moveCheckpointId) {
   if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
   const chronological = transfer.receipts.toSorted(byRegistration);
   if (!Number.isInteger(position) || position < 0 || position > chronological.length) return;
+  const latest = chronological.findLastIndex(receipt => receipt.registration_checkpoint) + 1;
+  if (position < latest && (moveCheckpointId === undefined || chronological[latest - 1]?.id === moveCheckpointId)) {
+    if (!await confirmStatusChange('لغو ثبت در سیستم',
+      'وضعیت ثبت فیش‌های این مرحله تغییر می‌کند. هیچ فیش یا حواله‌ای حذف نمی‌شود.', 'تأیید لغو ثبت')) return;
+    if (registrationSaving.has(transfer.id) || selected !== transfer.id || workspacePath !== '/') return;
+  }
   registrationSaving.add(transfer.id);
   const activeField = document.activeElement?.matches('#conversation .receipt-form input') ? document.activeElement : null;
   const controls = [...$('#conversation').querySelectorAll('.system-registration, .receipt-registration-boundary, .registration-marker-delete')];
@@ -1754,8 +1784,8 @@ function createReceiptForm(transferId) {
   description.dir = 'auto';
   description.maxLength = 100;
   description.autocomplete = 'off';
-  description.placeholder = 'توضیحات (اختیاری)';
-  description.setAttribute('aria-label', description.placeholder);
+  description.placeholder = desktopKeyboard ? 'با Tab وارد توضیحات شوید (اختیاری)' : 'توضیحات (اختیاری)';
+  description.setAttribute('aria-label', 'توضیحات (اختیاری)');
   const amountEntry = node('div', undefined, 'amount-entry');
   const controls = node('div', undefined, 'amount-controls');
   controls.append(input);
@@ -1774,7 +1804,7 @@ function createReceiptForm(transferId) {
     if (event.target !== input && event.target !== description) return;
     event.preventDefault();
     if (event.repeat || submit.disabled) return;
-    if (event.target === input) description.focus({ preventScroll: true });
+    if (event.target === input && !desktopKeyboard) description.focus({ preventScroll: true });
     else form.requestSubmit(submit);
   });
   form.addEventListener('focusin', event => {
@@ -2061,6 +2091,11 @@ function openTransferForm(transfer = null) {
     for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
   }
   transferDialog.showModal();
+  if (desktopKeyboard) {
+    for (const name of ['sender', 'recipient']) {
+      transferForm.elements[name].title = 'برای انتخاب پیشنهاد مخاطب از Alt و کلیدهای بالا و پایین استفاده کنید.';
+    }
+  }
   transferForm.elements.amount.focus();
   loadContacts().catch(() => {
     // The full picker can retry without interrupting manual entry.
@@ -2105,6 +2140,16 @@ transferForm.addEventListener('input', () => {
 });
 transferDialog.addEventListener('close', () => renderTransferValidation({}));
 transferForm.addEventListener('keydown', event => {
+  if (desktopKeyboard && !event.defaultPrevented && !event.isComposing
+      && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    const index = transferEntryFields.indexOf(event.target.name);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = index + (event.key === 'ArrowDown' ? 1 : -1);
+    if (transferEntryFields[next]) transferForm.elements[transferEntryFields[next]].focus();
+    return;
+  }
   if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const index = transferEntryFields.indexOf(event.target.name);
   if (index < 0) return;
@@ -2193,6 +2238,10 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
     if (event.target !== input && !list.contains(event.target)) close();
   }, { capture: true });
   input.addEventListener('keydown', event => {
+    // In the desktop transfer form, plain arrows move between fields;
+    // Alt+arrows retain keyboard access to the contact suggestions.
+    if (desktopKeyboard && input.form === transferForm
+        && ['ArrowUp', 'ArrowDown'].includes(event.key) && !event.altKey) return;
     if (event.key === 'ArrowDown' && list.hidden) refresh();
     if (list.hidden) return;
     if (event.key === 'Tab') {
@@ -2302,11 +2351,28 @@ document.addEventListener('pointerdown', event => {
   if (!actions.hidden && !actions.contains(event.target)) closeTransferActions();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !actions.hidden) closeTransferActions(true);
-  else if (event.key === 'Escape' && receiptSelectionTransfer !== null && !document.querySelector('dialog[open]')
-      && !event.target.matches?.('input, textarea, select')) {
+  if (event.defaultPrevented || event.isComposing || event.key !== 'Escape') return;
+  if (desktopKeyboard && event.repeat) { event.preventDefault(); return; }
+  // Native dialog cancellation closes the topmost dialog only.
+  if (document.querySelector('dialog[open]')) return;
+  if (!actions.hidden) {
+    event.preventDefault();
+    closeTransferActions(true);
+  } else if (receiptSelectionTransfer !== null && !event.target.matches?.('input, textarea, select')) {
+    event.preventDefault();
     changeReceiptSelectionMode(false);
     $('#receipt-select-mode').focus();
+  } else if (desktopKeyboard && workspaceUser && !navigation && !workspace.hidden) {
+    if ($('#ledger-filter').open) {
+      event.preventDefault();
+      $('#ledger-filter').open = false;
+      $('#ledger-filter summary').focus();
+      return;
+    }
+    const visible = screens.find(screen => !screen.hidden);
+    const back = visible?.querySelector('.back-control')
+      ?? (workspacePath !== '/' && workspaceUser.role !== 'superadmin' ? workspace.querySelector('.nav-links a[href="/"]') : null);
+    if (back) { event.preventDefault(); back.click(); }
   }
 });
 window.addEventListener('resize', () => closeTransferActions(true));
@@ -2397,6 +2463,34 @@ $('#add-followup').addEventListener('click', () => {
   if (action?.resource !== 'transfers') return;
   row.focus();
   openFollowup('add', action.item);
+});
+
+document.addEventListener('keydown', event => {
+  if (!desktopKeyboard || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey
+      || event.metaKey || event.shiftKey || !canOpenWithControl() || $('#ledger-filter').open) return;
+  const target = event.target;
+  const row = target.closest?.('#transfers [data-transfer]');
+  if (target.closest?.('input, textarea, select, [contenteditable], button, a, summary') && !target.matches('.thread-link')) return;
+  if (event.key === 'Enter' && row && (target === row || target.matches('.thread-link'))) {
+    event.preventDefault();
+    if (!event.repeat) row.querySelector('.thread-link').click();
+    return;
+  }
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  const rows = [...transferList.querySelectorAll('[data-transfer]')];
+  if (!rows.length) return;
+  event.preventDefault();
+  const direction = event.key === 'ArrowDown' ? 1 : -1;
+  const current = rows.indexOf(row);
+  const visible = rows.filter(item => {
+    const rect = item.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < window.innerHeight;
+  });
+  const next = current < 0
+    ? (direction < 0 ? visible.at(-1) ?? rows.at(-1) : visible[0] ?? rows[0])
+    : rows[Math.max(0, Math.min(rows.length - 1, current + direction))];
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 
 transferList.addEventListener('click', event => {
@@ -2559,6 +2653,7 @@ for (const form of [transferForm, dailySearchForm]) {
     button.addEventListener('click', () => openContactPicker(form.elements[button.dataset.pickContact]));
   }
 }
+$('#cancel-delete').addEventListener('click', () => $('#delete-dialog').close());
 for (const button of document.querySelectorAll('dialog .close')) {
   button.addEventListener('click', () => button.closest('dialog').close());
 }

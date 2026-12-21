@@ -505,10 +505,21 @@
       <button class="primary">ذخیرهٔ تغییرات</button>
     </form>
   </dialog>
+  <dialog id="status-confirm-dialog" aria-labelledby="status-confirm-title" aria-describedby="status-confirm-description">
+    <header><h2 id="status-confirm-title"></h2></header>
+    <form method="dialog">
+      <p id="status-confirm-description"></p>
+      <div class="settings-actions">
+        <button class="outline" value="cancel" autofocus>انصراف</button>
+        <button class="danger" id="status-confirm-submit" value="confirm">تأیید</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <header><h2 id="delete-title">حذف حواله</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <form id="delete-form">
       <p id="delete-description">این حواله و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.</p>
+      <button class="outline" id="cancel-delete" type="button" autofocus>انصراف</button>
       <button id="confirm-delete" class="danger">حذف حواله</button>
     </form>
   </dialog>

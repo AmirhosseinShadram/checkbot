@@ -149,3 +149,12 @@ test('daily excess includes only the portion of today’s receipts exceeding the
   assert.equal(single([old, alreadyOverpaid], 'sender', 'رضا', '2026-12-17')[0].excess, 3000000000n);
   assert.equal(single([old], 'sender', 'رضا', '2026-12-19')[0].excess, 9000000000n);
 });
+
+test('daily clipboard uses ungrouped million tomans with no precision loss', async () => {
+  const { millionTomanAmount } = await import('../public/daily-receipts.js');
+  assert.equal(millionTomanAmount(47189400000000n), '47189.4');
+  assert.equal(millionTomanAmount(7000000005500000001n), '7000000005.500000001');
+  assert.equal(millionTomanAmount(-1n), '-0.000000001');
+  assert.equal(millionTomanAmount(1000000000n), '1');
+  assert.equal(millionTomanAmount(0n), '0');
+});

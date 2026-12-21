@@ -56,3 +56,12 @@ export function tomanAmount(value, { localized = true } = {}) {
   return sign + number.format(whole)
     + (fraction ? '٫' + fraction.replace(/\d/g, digit => number.format(Number(digit))) : '');
 }
+
+// Clipboard uses millions of tomans (stored as billionths), without rounding.
+export function millionTomanAmount(value) {
+  const amount = BigInt(value);
+  const absolute = amount < 0n ? -amount : amount;
+  const unit = 1000000000n;
+  const fraction = String(absolute % unit).padStart(9, '0').replace(/0+$/, '');
+  return (amount < 0n ? '-' : '') + absolute / unit + (fraction ? '.' + fraction : '');
+}

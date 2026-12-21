@@ -1734,3 +1734,10 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
 }
 .registration-marker-delete:hover { border-color: var(--danger-text); }
 .registration-label-with-delete .receipt-registration-label { margin-top: 0; }
+
+/* Keyboard selection is visually distinct from the registered-status border. */
+#transfers .row:focus-visible, #transfers .row:has(.thread-link:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+#transfers .row { scroll-margin-block: 12px; }
