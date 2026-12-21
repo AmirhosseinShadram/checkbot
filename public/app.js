@@ -1052,7 +1052,7 @@ const dailyFields = {
   recipient: 'بدهکار',
 };
 
-async function copyDailyTotal(total) {
+async function copyMillionTomanAmount(total) {
   const value = millionTomanAmount(total);
   try {
     await navigator.clipboard.writeText(value);
@@ -1141,7 +1141,7 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   const copy = node('button', 'کپی مبلغ', 'outline daily-copy');
   copy.title = 'کپی مبلغ به میلیون تومان';
   copy.type = 'button';
-  copy.addEventListener('click', () => copyDailyTotal(total));
+  copy.addEventListener('click', () => copyMillionTomanAmount(total));
   meta.append(node('span', number.format(count) + ' فیش', 'daily-count'), copy);
   const excessTile = node('div', undefined, 'daily-excess-summary');
   const excessAmount = node('strong');
@@ -1463,7 +1463,8 @@ function setupRegistrationDrag(control, transfer, startingPosition, moveCheckpoi
     const viewport = window.visualViewport;
     const top = Math.max(viewport?.offsetTop ?? 0, $('#detail .thread-header').getBoundingClientRect().bottom);
     const bottom = (viewport?.offsetTop ?? 0) + (viewport?.height ?? window.innerHeight);
-    const formTop = $('#conversation .receipt-form')?.getBoundingClientRect().top ?? bottom;
+    const form = $('#conversation .receipt-form');
+    const formTop = form && !form.hidden ? form.getBoundingClientRect().top : bottom;
     const floor = Math.max(top + 50, Math.min(bottom - 35, formTop));
     const y = gesture.y;
     const before = window.scrollY;
@@ -1756,6 +1757,11 @@ function resetReceiptSelection() {
   receiptSelectionIds.clear();
 }
 
+function selectedReceiptTotal(receipts, ids) {
+  return receipts.reduce((sum, receipt) => receipt.canEdit && ids.has(receipt.id)
+    ? sum + BigInt(receipt.amount) : sum, 0n);
+}
+
 function updateReceiptSelection() {
   const transfer = transfers.find(item => item.id === selected);
   const editable = transfer?.receipts.filter(item => item.canEdit) ?? [];
@@ -1766,6 +1772,15 @@ function updateReceiptSelection() {
   $('#receipt-select-mode').hidden = selecting;
   $('#receipt-selection-actions').hidden = !selecting;
   $('#receipt-selection-count').textContent = number.format(receiptSelectionIds.size) + ' فیش انتخاب شد';
+  const total = selecting ? selectedReceiptTotal(editable, receiptSelectionIds) : 0n;
+  $('#receipt-selection-total').textContent = money(total);
+  $('#receipt-selection-copy').disabled = !selecting || receiptSelectionIds.size === 0;
+  // Keep the original form and its draft intact. Hiding also prevents keyboard focus.
+  const form = $('#conversation .receipt-form');
+  if (form && form.hidden !== selecting) {
+    if (selecting && form.contains(document.activeElement)) document.activeElement.blur();
+    form.hidden = selecting;
+  }
   $('#receipt-select-all').textContent = receiptSelectionIds.size === editable.length ? 'لغو انتخاب همه' : 'انتخاب همه';
   $('#receipt-delete-selected').disabled = receiptSelectionIds.size === 0;
   for (const row of $('#conversation').querySelectorAll('.receipt-selectable')) {
@@ -1824,6 +1839,11 @@ $('#receipt-select-all').addEventListener('click', () => {
   receiptSelectionIds.clear();
   if (!allSelected) for (const receipt of editable) receiptSelectionIds.add(receipt.id);
   updateReceiptSelection();
+});
+$('#receipt-selection-copy').addEventListener('click', () => {
+  if (receiptSelectionTransfer !== selected || !receiptSelectionIds.size) return;
+  const transfer = transfers.find(item => item.id === selected);
+  if (transfer) copyMillionTomanAmount(selectedReceiptTotal(transfer.receipts, receiptSelectionIds));
 });
 $('#receipt-delete-selected').addEventListener('click', () => {
   if (!receiptSelectionIds.size || receiptSelectionTransfer !== selected) return;
@@ -1891,8 +1911,13 @@ function createReceiptForm(transferId) {
   form.addEventListener('focusin', event => {
     if (!mobileReceiptView.matches && event.target === input) scheduleReceiptRegistrationReveal();
   });
+  form.addEventListener('submit', event => {
+    if (!form.hidden) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, { capture: true });
   bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
-    if (form.isConnected && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
+    if (form.isConnected && !form.hidden && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
     await refreshSavedDetail(transferId);
     if (form.isConnected) scheduleReceiptRegistrationReveal();
   });
@@ -1925,7 +1950,7 @@ function revealReceiptRegistration() {
       && (nativeReceiptFieldFocused() || receiptDetail.classList.contains('receipt-text-editing')))) return;
   const registration = receiptDetail.querySelector('.system-registration');
   const form = receiptDetail.querySelector('.receipt-form');
-  if (!registration || !form) return;
+  if (!registration || !form || form.hidden) return;
   // Reveal the action below the latest receipt, not just the receipt itself.
   // The sticky form (and on mobile the expanded keypad) otherwise covers the action.
   const overlap = registration.getBoundingClientRect().bottom + 10 - form.getBoundingClientRect().top;

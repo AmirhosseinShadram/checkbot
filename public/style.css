@@ -688,6 +688,19 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   text-align: center;
   line-height: 1.5;
 }
+/* Totals stay in the fixed selection toolbar without covering the receipts. */
+.receipt-selection-summary {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.receipt-selection-sum { min-width: 0; overflow-wrap: anywhere; font-size: .875rem; }
+#receipt-selection-total { color: var(--amount); font-weight: 700; font-variant-numeric: tabular-nums; }
+#receipt-selection-copy { flex: none; padding: 6px 10px; font-size: .8125rem; }
 #receipt-delete-selected, #receipt-selection-cancel {
   min-width: 0;
   width: 100%;

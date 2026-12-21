@@ -48,3 +48,65 @@ test('selection mode preserves the visible receipt relative to the resized heade
   keyboard = false; scroll = 0;
   assert.equal(ctx.receiptSelectionAnchor(), null);
 });
+
+test('selection hides the original receipt form, preserves its draft and displays the exact current total', () => {
+  const receiptSelectionIds = new Set([1, 2]);
+  const receipts = [
+    { id: 1, canEdit: true, amount: '47189400000000' },
+    { id: 2, canEdit: true, amount: '1234567891' },
+    { id: 3, canEdit: true, amount: '9999999999999999999' },
+    { id: 4, canEdit: false, amount: '5000000000' },
+  ];
+  const form = { hidden: false, elements: { amount: { value: '125.5' }, trackingCode: { value: 'draft' } }, contains: () => false };
+  const nodes = new Map([
+    ['#conversation .receipt-form', form],
+    ['#conversation', { querySelectorAll: () => [] }],
+  ]);
+  const $ = selector => {
+    if (!nodes.has(selector)) nodes.set(selector, { classList: { toggle() {} } });
+    return nodes.get(selector);
+  };
+  const ctx = vm.createContext({
+    $, document: { activeElement: null }, transfers: [{ id: 9, receipts }], selected: 9,
+    receiptSelectionTransfer: 9, receiptSelectionIds, money: String, number: { format: String },
+  });
+  vm.runInContext(app.slice(app.indexOf('function selectedReceiptTotal('), app.indexOf('function toggleReceiptSelection(')), ctx);
+  ctx.updateReceiptSelection();
+  assert.equal(form.hidden, true);
+  assert.equal($('#receipt-selection-total').textContent, '47190634567891');
+  assert.equal($('#receipt-selection-copy').disabled, false);
+  receiptSelectionIds.delete(2);
+  ctx.updateReceiptSelection();
+  assert.equal($('#receipt-selection-total').textContent, '47189400000000');
+  receiptSelectionIds.add(3);
+  receiptSelectionIds.add(4);
+  assert.equal(ctx.selectedReceiptTotal(receipts, receiptSelectionIds), 10000047189399999999n);
+  receiptSelectionIds.clear();
+  ctx.updateReceiptSelection();
+  assert.equal($('#receipt-selection-total').textContent, '0');
+  assert.equal($('#receipt-selection-copy').disabled, true);
+  ctx.receiptSelectionTransfer = null;
+  ctx.updateReceiptSelection();
+  assert.equal(form.hidden, false);
+  assert.equal(form.elements.amount.value, '125.5');
+  assert.equal(form.elements.trackingCode.value, 'draft');
+});
+
+test('copying the sum uses the same exact million-toman formatter as daily totals', async () => {
+  const { millionTomanAmount } = await import('../public/daily-receipts.js');
+  const values = [];
+  const receiptSelectionIds = new Set([1, 2]);
+  let handler;
+  const ctx = vm.createContext({
+    $: () => ({ addEventListener: (_, fn) => { handler = fn; } }),
+    receiptSelectionTransfer: 9, selected: 9, receiptSelectionIds,
+    transfers: [{ id: 9, receipts: [{ id: 1, canEdit: true, amount: '47000000000000' }, { id: 2, canEdit: true, amount: '189400000000' }] }],
+    copyMillionTomanAmount: total => values.push(millionTomanAmount(total)),
+  });
+  vm.runInContext(app.slice(app.indexOf('function selectedReceiptTotal('), app.indexOf('function updateReceiptSelection(')), ctx);
+  vm.runInContext(app.slice(app.indexOf("$('#receipt-selection-copy').addEventListener"), app.indexOf("$('#receipt-delete-selected').addEventListener")), ctx);
+  handler();
+  assert.deepEqual(values, ['47189.4']);
+  receiptSelectionIds.clear();
+  handler(); assert.equal(values.length, 1);
+});

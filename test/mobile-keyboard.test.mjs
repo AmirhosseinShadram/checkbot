@@ -21,13 +21,14 @@ test('receipt text keyboard never triggers repeated document scrolling', () => {
   const document = { activeElement: native, documentElement: { clientHeight: 800 } };
   const viewport = { height: 800, scale: 1, offsetTop: 0, addEventListener(type, fn) { events[type] = fn; } };
   const classes = new Set();
+  let formHidden = false;
   const detail = {
     hidden: false, contains: item => item === native || item === custom,
     classList: {
       contains: name => classes.has(name),
       toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
     },
-    querySelector: selector => ({ getBoundingClientRect: () => selector === '.system-registration' ? { bottom: 640 } : { top: 400 } }),
+    querySelector: selector => ({ hidden: selector === '.receipt-form' && formHidden, getBoundingClientRect: () => selector === '.system-registration' ? { bottom: 640 } : { top: 400 } }),
     addEventListener(type, fn) { events[type] = fn; },
   };
   const context = vm.createContext({
@@ -58,6 +59,9 @@ test('receipt text keyboard never triggers repeated document scrolling', () => {
   assert.equal(scroll, 250, 'reveal the custom keypad action only once after closing');
   assert.equal(classes.has('receipt-text-editing'), false);
   assert.equal(events.scroll, undefined, 'do not react to Safari panning the document');
+  formHidden = true;
+  context.scheduleReceiptRegistrationReveal(); flush();
+  assert.equal(scroll, 250, 'selection mode must not scroll to a hidden receipt composer');
 });
 
 test('keypad touch enters one digit and receipt submit fires only once', () => {
