@@ -1092,8 +1092,8 @@ const dailyFields = {
   recipient: 'بدهکار',
 };
 
-async function copyMillionTomanAmount(total) {
-  const value = millionTomanAmount(total);
+async function copyMillionTomanAmount(total, { fullToman = false } = {}) {
+  const value = fullToman ? tomanAmount(total) + ' تومان' : millionTomanAmount(total);
   try {
     await navigator.clipboard.writeText(value);
   } catch {
@@ -1118,7 +1118,7 @@ async function copyMillionTomanAmount(total) {
       return;
     }
   }
-  notify('مبلغ به میلیون تومان کپی شد.');
+  notify(fullToman ? 'مبلغ به تومان کپی شد.' : 'مبلغ به میلیون تومان کپی شد.');
 }
 
 const changeLabels = {
@@ -1218,9 +1218,9 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   paidTile.append(node('bdi', tomanAmount(total)), node('span', 'تومان', 'daily-unit'));
   const meta = node('div', undefined, 'daily-summary-meta');
   const copy = node('button', 'کپی مبلغ', 'outline daily-copy');
-  copy.title = 'کپی مبلغ به میلیون تومان';
+  copy.title = 'کپی مبلغ به تومان';
   copy.type = 'button';
-  copy.addEventListener('click', () => copyMillionTomanAmount(total));
+  copy.addEventListener('click', () => copyMillionTomanAmount(total, { fullToman: true }));
   meta.append(node('span', number.format(count) + ' فیش', 'daily-count'), copy);
   const excessTile = node('div', undefined, 'daily-excess-summary');
   const excessAmount = node('strong');
