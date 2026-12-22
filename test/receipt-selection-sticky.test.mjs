@@ -10,7 +10,7 @@ const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 test('only receipt selection and its actions are inside the sticky header; sort remains in normal flow', () => {
   const detail = html.slice(html.indexOf('<main id="detail"'), html.indexOf('<main id="shops"'));
   const header = detail.slice(detail.indexOf('<header'), detail.indexOf('</header>'));
-  for (const id of ['receipt-select-mode', 'receipt-selection-actions', 'receipt-select-all', 'receipt-delete-selected', 'receipt-selection-cancel']) {
+  for (const id of ['receipt-select-mode', 'receipt-selection-actions', 'receipt-selection-copy-items', 'receipt-select-all', 'receipt-delete-selected', 'receipt-selection-cancel']) {
     assert.match(header, new RegExp('id="' + id + '"'));
   }
   assert.doesNotMatch(header, /id="receipt-sort"/);
@@ -75,6 +75,7 @@ test('selection hides the original receipt form, preserves its draft and display
   assert.equal(form.hidden, true);
   assert.equal($('#receipt-selection-total').textContent, '47190634567891');
   assert.equal($('#receipt-selection-copy').disabled, false);
+  assert.equal($('#receipt-selection-copy-items').disabled, false);
   receiptSelectionIds.delete(2);
   ctx.updateReceiptSelection();
   assert.equal($('#receipt-selection-total').textContent, '47189400000000');
@@ -85,6 +86,7 @@ test('selection hides the original receipt form, preserves its draft and display
   ctx.updateReceiptSelection();
   assert.equal($('#receipt-selection-total').textContent, '0');
   assert.equal($('#receipt-selection-copy').disabled, true);
+  assert.equal($('#receipt-selection-copy-items').disabled, true);
   ctx.receiptSelectionTransfer = null;
   ctx.updateReceiptSelection();
   assert.equal(form.hidden, false);
@@ -96,17 +98,55 @@ test('copying the sum uses the same exact million-toman formatter as daily total
   const { millionTomanAmount } = await import('../public/daily-receipts.js');
   const values = [];
   const receiptSelectionIds = new Set([1, 2]);
-  let handler;
+  const handlers = {};
   const ctx = vm.createContext({
-    $: () => ({ addEventListener: (_, fn) => { handler = fn; } }),
+    $: selector => ({ addEventListener: (_, fn) => { handlers[selector] = fn; } }),
     receiptSelectionTransfer: 9, selected: 9, receiptSelectionIds,
     transfers: [{ id: 9, receipts: [{ id: 1, canEdit: true, amount: '47000000000000' }, { id: 2, canEdit: true, amount: '189400000000' }] }],
     copyMillionTomanAmount: total => values.push(millionTomanAmount(total)),
   });
   vm.runInContext(app.slice(app.indexOf('function selectedReceiptTotal('), app.indexOf('function updateReceiptSelection(')), ctx);
   vm.runInContext(app.slice(app.indexOf("$('#receipt-selection-copy').addEventListener"), app.indexOf("$('#receipt-delete-selected').addEventListener")), ctx);
+  const handler = handlers['#receipt-selection-copy'];
   handler();
   assert.deepEqual(values, ['47189.4']);
   receiptSelectionIds.clear();
   handler(); assert.equal(values.length, 1);
+});
+
+test('copying selected receipts follows display order, exact amounts and selection permissions', async () => {
+  const { dailyReceiptExpression } = await import('../public/daily-receipts.js');
+  const handlers = {}, values = [];
+  const receiptSelectionIds = new Set([3, 1, 2, 4, 99]);
+  const receiptSort = { value: 'date' };
+  const receipts = [
+    { id: 1, canEdit: true, amount: '300000000000', created: '2026-12-22T11:00:00Z' },
+    { id: 2, canEdit: true, amount: '100000000000', created: '2026-12-22T12:00:00Z' },
+    { id: 3, canEdit: true, amount: '200500000001', created: '2026-12-22T10:00:00Z' },
+    { id: 4, canEdit: false, amount: '900000000000', created: '2026-12-22T09:00:00Z' },
+    { id: 5, canEdit: true, amount: '800000000000', created: '2026-12-22T09:00:00Z' },
+  ];
+  const ctx = vm.createContext({
+    $: selector => ({ addEventListener: (_, fn) => { handlers[selector] = fn; } }),
+    receiptSelectionTransfer: 9, selected: 9, receiptSelectionIds, receiptSort,
+    transfers: [{ id: 9, receipts }], dailyReceiptExpression,
+    copyAmountText: value => values.push(value),
+  });
+  vm.runInContext(app.slice(app.indexOf('function byRegistration('), app.indexOf('function datedEntries(')), ctx);
+  vm.runInContext(app.slice(app.indexOf('function selectedReceiptTotal('), app.indexOf('function updateReceiptSelection(')), ctx);
+  vm.runInContext(app.slice(app.indexOf("$('#receipt-selection-copy').addEventListener"), app.indexOf("$('#receipt-delete-selected').addEventListener")), ctx);
+  const copy = handlers['#receipt-selection-copy-items'];
+  copy();
+  receiptSort.value = 'amount-asc'; copy();
+  receiptSort.value = 'amount-desc'; copy();
+  assert.deepEqual(values, [
+    '200.500000001 + 300 + 100 = 600.500000001',
+    '100 + 200.500000001 + 300 = 600.500000001',
+    '300 + 200.500000001 + 100 = 600.500000001',
+  ]);
+  assert.deepEqual(receipts.map(receipt => receipt.id), [1, 2, 3, 4, 5]);
+  receiptSelectionIds.clear(); copy();
+  receiptSelectionIds.add(4); copy();
+  receiptSelectionIds.add(1); ctx.selected = 10; copy();
+  assert.equal(values.length, 3);
 });

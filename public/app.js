@@ -1094,6 +1094,10 @@ const dailyFields = {
 
 async function copyMillionTomanAmount(total, { fullToman = false } = {}) {
   const value = fullToman ? tomanAmount(total) + ' تومان' : millionTomanAmount(total);
+  return copyAmountText(value, fullToman ? 'مبلغ به تومان کپی شد.' : 'مبلغ به میلیون تومان کپی شد.');
+}
+
+async function copyAmountText(value, successMessage) {
   try {
     await navigator.clipboard.writeText(value);
   } catch {
@@ -1118,7 +1122,7 @@ async function copyMillionTomanAmount(total, { fullToman = false } = {}) {
       return;
     }
   }
-  notify(fullToman ? 'مبلغ به تومان کپی شد.' : 'مبلغ به میلیون تومان کپی شد.');
+  notify(successMessage);
 }
 
 const changeLabels = {
@@ -1749,13 +1753,7 @@ function receiptThread(transfer) {
     return entry;
   };
   if (byAmount) {
-    const direction = receiptSort.value === 'amount-asc' ? 1 : -1;
-    const sorted = transfer.receipts.toSorted((first, second) => {
-      const difference = BigInt(first.amount) - BigInt(second.amount);
-      if (difference === 0n) return byRegistration(first, second);
-      return difference < 0n ? -direction : direction;
-    });
-    thread.append(...sorted.map(row));
+    thread.append(...receiptDisplayOrder(transfer.receipts, receiptSort.value).map(row));
   } else {
     thread.append(datedEntries(transfer.receipts, row, dayKey.format(new Date(transfer.created))));
   }
@@ -1848,6 +1846,16 @@ function selectedReceiptTotal(receipts, ids) {
     ? sum + BigInt(receipt.amount) : sum, 0n);
 }
 
+function receiptDisplayOrder(receipts, sort) {
+  if (sort === 'date') return receipts.toSorted(byRegistration);
+  const direction = sort === 'amount-asc' ? 1 : -1;
+  return receipts.toSorted((first, second) => {
+    const difference = BigInt(first.amount) - BigInt(second.amount);
+    if (difference === 0n) return byRegistration(first, second);
+    return difference < 0n ? -direction : direction;
+  });
+}
+
 function updateReceiptSelection() {
   const transfer = transfers.find(item => item.id === selected);
   const editable = transfer?.receipts.filter(item => item.canEdit) ?? [];
@@ -1861,6 +1869,7 @@ function updateReceiptSelection() {
   const total = selecting ? selectedReceiptTotal(editable, receiptSelectionIds) : 0n;
   $('#receipt-selection-total').textContent = money(total);
   $('#receipt-selection-copy').disabled = !selecting || receiptSelectionIds.size === 0;
+  $('#receipt-selection-copy-items').disabled = $('#receipt-selection-copy').disabled;
   // Keep the original form and its draft intact. Hiding also prevents keyboard focus.
   const form = $('#conversation .receipt-form');
   if (form && form.hidden !== selecting) {
@@ -1930,6 +1939,16 @@ $('#receipt-selection-copy').addEventListener('click', () => {
   if (receiptSelectionTransfer !== selected || !receiptSelectionIds.size) return;
   const transfer = transfers.find(item => item.id === selected);
   if (transfer) copyMillionTomanAmount(selectedReceiptTotal(transfer.receipts, receiptSelectionIds));
+});
+$('#receipt-selection-copy-items').addEventListener('click', () => {
+  if (receiptSelectionTransfer !== selected || !receiptSelectionIds.size) return;
+  const transfer = transfers.find(item => item.id === selected);
+  if (!transfer) return;
+  const receipts = receiptDisplayOrder(transfer.receipts.filter(receipt =>
+    receipt.canEdit && receiptSelectionIds.has(receipt.id)), receiptSort.value);
+  if (!receipts.length) return;
+  const total = selectedReceiptTotal(receipts, receiptSelectionIds);
+  copyAmountText(dailyReceiptExpression(receipts.map(receipt => ({ receipt })), total), 'فیش‌ها کپی شدند.');
 });
 $('#receipt-delete-selected').addEventListener('click', () => {
   if (!receiptSelectionIds.size || receiptSelectionTransfer !== selected) return;
