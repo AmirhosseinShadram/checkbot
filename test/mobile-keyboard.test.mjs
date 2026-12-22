@@ -115,3 +115,15 @@ test('keypad touch enters one digit and receipt submit fires only once', () => {
   input.events.keydown({ key: '8', preventDefault() {} });
   assert.equal(input.value, '۷8');
 });
+
+test('Windows touch devices always use their native keyboard while Android and iPhone retain the keypad', () => {
+  const start = source.indexOf('const isWindows =');
+  const end = source.indexOf('const desktopKeyboard =', start);
+  const code = source.slice(start, end) + '\nuseAmountKeypad;';
+  for (const [userAgent, platform, expected] of [['Windows NT 10.0', 'Win32', false],
+    ['Android 15', 'Linux', true], ['iPhone', 'iPhone', true]]) {
+    const context = vm.createContext({ navigator: { userAgent, platform, maxTouchPoints: 5 },
+      screen: { width: 1200, height: 800 }, matchMedia: () => ({ matches: true }) });
+    assert.equal(vm.runInContext(code, context), expected);
+  }
+});

@@ -125,6 +125,16 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'heart', active: true }, status: 404 });
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'fire', active: true }, status: 404 });
     await api('transfers/' + transfer.id + '/system-registration', two, mutate('PATCH', 404, { registered: true }));
+    const { body: changes } = await api('recent-changes', clerk.cookie);
+    assert.deepEqual(changes.map(item => item.action), ['receipt-created', 'transfer-created']);
+    assert.equal(changes[1].actor, 'حسابدار یک');
+    assert.equal(changes[0].amount, '6000000000');
+    assert.equal(changes[0].transfer_id, transfer.id);
+    assert.equal(changes[0].available, 1);
+    assert.ok(Number.isFinite(Date.parse(changes[0].created)));
+    assert.deepEqual((await api('recent-changes', two)).body, []);
+    await api('recent-changes', owner.cookie, { status: 403 });
+
 
     assert.deepEqual((await api('contacts', one)).body, []);
     const { body: contact } = await api('contacts', one, {

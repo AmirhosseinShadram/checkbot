@@ -1785,3 +1785,39 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
     padding-right: max(126px, calc(env(safe-area-inset-right, 0px) + 114px));
   }
 }
+
+/* Compact formula in daily totals; expand only when individual details are needed. */
+.daily-expression {
+  padding: 10px;
+  margin-block: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--amount);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.daily-receipt-details > summary { cursor: pointer; color: var(--accent); padding-block: 8px; }
+.changes-list { display: grid; gap: 8px; }
+.changes-hint { color: var(--muted); font-size: .8125rem; margin-bottom: 12px; }
+.change-card {
+  display: grid;
+  gap: 4px;
+  background: var(--bubble);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.change-heading { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.change-heading time, .change-actor { color: var(--muted); font-size: .8125rem; }
+.change-amount { color: var(--amount); font-weight: 700; font-variant-numeric: tabular-nums; }
+a.change-card:hover { border-color: var(--accent); }
+@media (max-width: 680px), (max-width: 1000px) and (pointer: coarse) {
+  /* The longer activity title has no unread badge. Keep it clear of the header. */
+  #chat-launch { font-size: .8125rem; }
+}

@@ -101,6 +101,16 @@ try {
     db.exec("ALTER TABLE receipts ADD COLUMN tracking_code TEXT NOT NULL DEFAULT ''");
   }
   migrateShops(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS recent_changes (
+      id INTEGER PRIMARY KEY,
+      shop_id INTEGER NOT NULL REFERENCES shops(id),
+      actor TEXT NOT NULL, action TEXT NOT NULL, transfer_id INTEGER NOT NULL,
+      subject TEXT NOT NULL, amount TEXT, detail TEXT NOT NULL, created TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS recent_changes_by_shop ON recent_changes(shop_id, id DESC);
+  `);
+
   if (!receiptColumns.includes('system_registered')) {
     db.exec(`
       ALTER TABLE receipts ADD COLUMN system_registered INTEGER NOT NULL DEFAULT 0 CHECK(system_registered IN (0, 1));
@@ -181,7 +191,7 @@ function sessionCookie(response, token, lifetime = cookieLifetime) {
 }
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/section-5/day', '/chat', '/backup', '/follow-ups']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/section-5/day', '/chat', '/changes', '/backup', '/follow-ups']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
@@ -660,16 +670,28 @@ function mutateFollowup(shop, id, method, data) {
   });
 }
 
+// Audit rows are written inside the same transaction as the mutation.
+function recordChange(user, action, transfer, amount = null, detail = '') {
+  const subject = transfer.sender + ' به ' + transfer.recipient
+    + (transfer.description ? ' (' + transfer.description + ')' : '');
+  run(`INSERT INTO recent_changes (shop_id, actor, action, transfer_id, subject, amount, detail, created)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.shop_id, user.name, action, transfer.id, subject, amount, detail, now());
+}
+
 function saveReaction(user, { target, id, emoji, active }) {
   if (target !== 'transfer' || !Number.isSafeInteger(id) || id < 1
       || !['fire', 'heart'].includes(emoji) || typeof active !== 'boolean') {
     fail(400, 'واکنش نامعتبر است.');
   }
-  const message = get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, user.shop_id);
-  if (!message) fail(404, 'پیام پیدا نشد.');
-  // The fire is now the shared closed status; accept heart from older clients.
-  run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
-  return { active };
+  return transaction(() => {
+    const message = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, user.shop_id);
+    if (!message) fail(404, 'پیام پیدا نشد.');
+    if (Boolean(message.heart_closed) !== active) {
+      run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
+      recordChange(user, active ? 'fire-on' : 'fire-off', message, message.amount);
+    }
+    return { active };
+  });
 }
 
 function requireSession(token) {
@@ -858,6 +880,11 @@ async function route(request, response, path) {
   }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
+  if (method === 'GET' && path === '/api/recent-changes') {
+    return all(`SELECT c.id, c.actor, c.action, c.transfer_id, c.subject, c.amount, c.detail, c.created,
+      EXISTS(SELECT 1 FROM transfers t WHERE t.id = c.transfer_id AND t.shop_id = c.shop_id AND t.deleted_at IS NULL) AS available
+      FROM recent_changes c WHERE c.shop_id = ? ORDER BY c.id DESC LIMIT 100`, shop);
+  }
   if (path === '/api/follow-ups') {
     if (method === 'GET') return followupRows(user);
     if (method === 'POST') return mutateFollowup(shop, null, method, await authorizedBody());
@@ -937,10 +964,14 @@ async function route(request, response, path) {
     if (method === 'POST') {
       const data = await authorizedBody();
       const [value, sender, description, recipient] = transferFields(data);
-      const { lastInsertRowid: id } = run(`
-        INSERT INTO transfers(shop_id, amount, sender, description, recipient, baabroo, user_id, created)
-        VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-      `, shop, value, sender, description, recipient, user.id, now());
+      const id = transaction(() => {
+        const { lastInsertRowid } = run(`
+          INSERT INTO transfers(shop_id, amount, sender, description, recipient, baabroo, user_id, created)
+          VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+        `, shop, value, sender, description, recipient, user.id, now());
+        recordChange(user, 'transfer-created', { id: lastInsertRowid, sender, recipient, description }, value);
+        return lastInsertRowid;
+      });
       response.statusCode = 201;
       return { id };
     }
@@ -951,7 +982,7 @@ async function route(request, response, path) {
     if (typeof registered !== 'boolean') fail(400, 'وضعیت ثبت در سیستم نامعتبر است.');
     return transaction(() => {
       const id = Number(registrationPath[1]);
-      const transfer = get('SELECT id, system_registered FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
+      const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
       if (!transfer) fail(404, 'حواله پیدا نشد.');
       const active = all('SELECT id, created, system_registered, registration_checkpoint FROM receipts WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY id', id, shop);
       if (registered && !active.length) fail(400, 'ابتدا حداقل یک فیش ثبت کنید.');
@@ -964,7 +995,21 @@ async function route(request, response, path) {
           fail(409, 'فهرست فیش‌ها تغییر کرده است. ابتدا حواله را دوباره باز کنید.');
         }
       }
-      const registrationResult = registered => ({ registered, transfer: transferRows(user, false, id)[0] });
+      const registrationResult = registered => {
+        const updated = transferRows(user, false, id)[0];
+        // Compare with a snapshot captured before updates below.
+        const changed = updated.receipts.some(row => originalStatus.get(row.id) !== row.system_registered + ':' + row.registration_checkpoint);
+        if (changed) {
+          const decreased = updated.receipts.some(row => originalStatus.get(row.id)?.startsWith('1:') && !row.system_registered);
+          const countBefore = [...originalStatus.values()].filter(status => status.endsWith(':1')).length;
+          const countAfter = updated.receipts.filter(row => row.registration_checkpoint).length;
+          const action = removeCheckpointId !== undefined || (moveCheckpointId !== undefined && countAfter < countBefore) ? 'registration-removed'
+            : moveCheckpointId !== undefined ? 'registration-moved' : decreased || (!registered && !throughReceiptId) ? 'registration-cleared' : 'registration-set';
+          recordChange(user, action, transfer, transfer.amount);
+        }
+        return { registered, transfer: updated };
+      };
+      const originalStatus = new Map(active.map(row => [row.id, row.system_registered + ':' + row.registration_checkpoint]));
       const chronological = active.toSorted((a, b) => a.created.localeCompare(b.created) || a.id - b.id);
       if (removeCheckpointId !== undefined) {
         if (registered || !receiptIds || !Number.isSafeInteger(removeCheckpointId) || removeCheckpointId < 1
@@ -1047,12 +1092,14 @@ async function route(request, response, path) {
       if (!transfer) fail(404, 'حواله پیدا نشد.');
       if (method === 'DELETE') {
         run('UPDATE transfers SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+        recordChange(user, 'transfer-deleted', transfer, transfer.amount);
       } else {
         const [value, sender, description, recipient] = transferFields(data, transfer);
         if (value === transfer.amount && sender === transfer.sender && description === transfer.description
             && recipient === transfer.recipient) return { id };
         run('UPDATE transfers SET amount = ?, sender = ?, description = ?, recipient = ? WHERE id = ? AND shop_id = ?',
           value, sender, description, recipient, id, shop);
+        recordChange(user, 'transfer-edited', { id, sender, description, recipient }, value);
       }
       return { id };
     });
@@ -1069,11 +1116,12 @@ async function route(request, response, path) {
     }
     return transaction(() => {
       const transferId = Number(batchReceiptPath[1]);
-      if (!get('SELECT id FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', transferId, shop)) {
+      const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', transferId, shop);
+      if (!transfer) {
         fail(404, 'حواله پیدا نشد.');
       }
       const selectedIds = new Set(receiptIds);
-      const receipts = all(`SELECT id, created, system_registered FROM receipts
+      const receipts = all(`SELECT id, amount, created, system_registered FROM receipts
         WHERE transfer_id = ? AND shop_id = ? AND deleted_at IS NULL ORDER BY created, id`, transferId, shop)
         .filter(receipt => selectedIds.has(receipt.id));
       if (receipts.length !== selectedIds.size) fail(409, 'فهرست فیش‌ها تغییر کرده است. حواله را دوباره باز کنید.');
@@ -1087,6 +1135,7 @@ async function route(request, response, path) {
       }
       ensureRegistrationCheckpoints(db, shop, transferId);
       run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transferId, shop);
+      recordChange(user, 'receipts-deleted', transfer, String(receipts.reduce((sum, receipt) => sum + BigInt(receipt.amount), 0n)), receipts.length + ' فیش');
       return { deleted: receipts.length };
     });
   }
@@ -1100,11 +1149,13 @@ async function route(request, response, path) {
       if (!transfer) fail(404, 'فیش پیدا نشد.');
       if (method === 'DELETE') {
         run('UPDATE receipts SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+        recordChange(user, 'receipt-deleted', transfer, receipt.amount);
       } else {
         const value = data.amount === undefined ? receipt.amount : amount(data.amount);
         const code = data.trackingCode === undefined ? receipt.tracking_code : trackingCode(data.trackingCode);
         if (value === receipt.amount && code === receipt.tracking_code) return { id };
         run('UPDATE receipts SET amount = ?, tracking_code = ? WHERE id = ? AND shop_id = ?', value, code, id, shop);
+        recordChange(user, 'receipt-edited', transfer, value);
       }
       if (receipt.system_registered) {
         run(`UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE transfer_id = ? AND shop_id = ?
@@ -1132,6 +1183,7 @@ async function route(request, response, path) {
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `, shop, transfer.id, value, note, code, user.id, timestamp);
       run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transfer.id, shop);
+      recordChange(user, 'receipt-created', transfer, value);
       return result.lastInsertRowid;
     });
     response.statusCode = 201;

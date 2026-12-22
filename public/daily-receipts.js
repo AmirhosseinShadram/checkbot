@@ -65,3 +65,7 @@ export function millionTomanAmount(value) {
   const fraction = String(absolute % unit).padStart(9, '0').replace(/0+$/, '');
   return (amount < 0n ? '-' : '') + absolute / unit + (fraction ? '.' + fraction : '');
 }
+
+export function dailyReceiptExpression(rows, total) {
+  return rows.map(({ receipt }) => millionTomanAmount(receipt.amount)).join(' + ') + ' = ' + millionTomanAmount(total);
+}

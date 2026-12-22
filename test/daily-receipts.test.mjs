@@ -158,3 +158,10 @@ test('daily clipboard uses ungrouped million tomans with no precision loss', asy
   assert.equal(millionTomanAmount(1000000000n), '1');
   assert.equal(millionTomanAmount(0n), '0');
 });
+
+test('daily formula expresses each receipt and exact total in million tomans', async () => {
+  const { dailyReceiptExpression } = await import('../public/daily-receipts.js');
+  const rows = ['100000000000', '200000000000', '300000000000'].map(amount => ({ receipt: { amount } }));
+  assert.equal(dailyReceiptExpression(rows, 600000000000n), '100 + 200 + 300 = 600');
+  assert.equal(dailyReceiptExpression([{ receipt: { amount: '1000000001' } }], 1000000001n), '1.000000001 = 1.000000001');
+});

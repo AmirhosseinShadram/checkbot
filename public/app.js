@@ -1,9 +1,8 @@
-import { transferValidation } from './transfer-validation.js';
+import { transferValidation, normalizeAmount, formatAmountEntry } from './transfer-validation.js';
 import { contactKey, normalizeDigits } from './contact-name.js';
-import { createChat } from './chat.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
-import { dailyReceipts, tomanAmount, millionTomanAmount } from './daily-receipts.js';
+import { dailyReceipts, tomanAmount, millionTomanAmount, dailyReceiptExpression } from './daily-receipts.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -18,10 +17,11 @@ const solarDate = new Intl.DateTimeFormat('fa-IR', {
   calendar: 'persian', year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
 });
 const unit = 1000000000n;
-const useAmountKeypad = navigator.userAgentData?.mobile === true
+const isWindows = /Windows/i.test(navigator.userAgentData?.platform ?? '') || /Windows/i.test(navigator.userAgent) || /^Win/i.test(navigator.platform ?? '');
+const useAmountKeypad = !isWindows && (navigator.userAgentData?.mobile === true
   || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   || matchMedia('(any-pointer: coarse)').matches
-  || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 680);
+  || (navigator.maxTouchPoints > 0 && Math.min(screen.width, screen.height) <= 680));
 const desktopKeyboard = !useAmountKeypad || (matchMedia('(pointer: fine)').matches
   && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
   && !(/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
@@ -80,6 +80,7 @@ const routes = new Map([
   ['/section-5', 'reports'],
   ['/section-5/day', 'report-day'],
   ['/follow-ups', 'followups'],
+  ['/changes', 'changes'],
   ['/settings', 'settings'],
   ['/settings/appearance', 'appearance-settings'],
   ['/settings/system-backup', 'system-backup'],
@@ -101,6 +102,7 @@ const resultBackLabels = new Map([
   ['/section-5', 'بازگشت به گزارش'],
   ['/section-5/day', 'بازگشت به گزارش روز'],
   ['/follow-ups', 'بازگشت به پیگیری‌ها'],
+  ['/changes', 'بازگشت به آخرین تغییرات'],
 ]);
 
 function resultBackPath() {
@@ -165,6 +167,43 @@ function node(tag, text, className) {
   return element;
 }
 
+function setupAmountFormatting(input) {
+  input.addEventListener('input', event => {
+    if (event.isComposing) return;
+    if (event.inputType === 'insertFromPaste' && /[,٬]/.test(input.value)
+        && /,/.test(normalizeAmount(input.value))) return;
+    const formatted = formatAmountEntry(input.value, input.selectionStart ?? input.value.length);
+    if (formatted.value !== input.value) {
+      input.value = formatted.value;
+      input.setSelectionRange(formatted.caret, formatted.caret);
+    }
+  });
+  input.addEventListener('paste', event => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (/[,٬]/.test(pasted) && /,/.test(normalizeAmount(pasted))) {
+      event.preventDefault();
+      notify('جداکننده‌های مبلغ نامعتبر است؛ اعشار را با نقطه وارد کنید.');
+    }
+  });
+  input.addEventListener('beforeinput', event => {
+    if (event.inputType === 'insertText' && /^[,٬]$/.test(event.data ?? '')) {
+      event.preventDefault();
+      return;
+    }
+    const start = input.selectionStart, end = input.selectionEnd;
+    if (start !== end || start === null) return;
+    if (event.inputType === 'deleteContentBackward' && /[,٬]/.test(input.value[start - 1] ?? '')) {
+      event.preventDefault();
+      input.setRangeText('', Math.max(0, start - 2), start, 'end');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (event.inputType === 'deleteContentForward' && /[,٬]/.test(input.value[start] ?? '')) {
+      event.preventDefault();
+      input.setRangeText('', start, start + 2, 'end');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+}
+
 function setupAmountKeypad(input) {
   if (!useAmountKeypad) return;
   const entry = input.closest('.amount-entry');
@@ -209,10 +248,10 @@ function setupAmountKeypad(input) {
     let end = selectionEnd ?? start;
     let text = key;
     if (key === 'delete') {
-      if (start === end) start = Math.max(0, start - 1);
+      if (start === end) start = Math.max(0, start - (/[,٬]/.test(value[start - 1] ?? '') ? 2 : 1));
       text = '';
     } else if (key === 'delete-forward') {
-      if (start === end) end = Math.min(value.length, end + 1);
+      if (start === end) end = Math.min(value.length, end + (/[,٬]/.test(value[end] ?? '') ? 2 : 1));
       text = '';
     } else if (key === '.') {
       if (/[.٫]/.test(value.slice(0, start) + value.slice(end))) return;
@@ -332,7 +371,9 @@ function bindForm(form, save, refresh) {
     button.disabled = true;
     error.hidden = true;
     try {
-      const result = await save(Object.fromEntries(new FormData(form)));
+      const values = Object.fromEntries(new FormData(form));
+      if (Object.hasOwn(values, 'amount')) values.amount = normalizeAmount(values.amount);
+      const result = await save(values);
       form.reset();
       form.closest('dialog')?.close();
       if (refresh) await refresh(result).catch(issue => notify(issue.message));
@@ -352,7 +393,8 @@ function showLogin() {
   navigation = null;
   workspaceUser = null;
   workspacePath = null;
-  chat.stop();
+  $('#chat-launch').hidden = true;
+  $('#changes-list').replaceChildren();
   reportCalendar.clear($('#backup'));
   backup.reset();
   for (const suggestions of backupPartySuggestions) suggestions.close();
@@ -406,11 +448,9 @@ async function showWorkspace(user) {
   $('#menu-app-order').hidden = superadmin;
   $('#logout').hidden = superadmin;
   $('#login').hidden = true;
-  if (superadmin) {
-    chat.stop();
-    workspace.classList.remove('has-chat-launch');
-  }
-  const openChat = location.pathname === '/chat';
+  workspace.classList.toggle('has-chat-launch', !superadmin);
+  $('#chat-launch').hidden = superadmin;
+  if (!superadmin && location.pathname === '/chat') history.replaceState(null, '', '/changes');
   if (!canOpenWorkspacePage(location.pathname)) history.replaceState(null, '', superadmin ? '/shops' : '/');
   const shopName = $('#settings-shop-name');
   shopName.textContent = user.shop_name || '';
@@ -421,7 +461,6 @@ async function showWorkspace(user) {
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
   await navigateWorkspace(new URL(location.href), 'initial');
-  if (!superadmin && openChat && workspaceUser === user) chat.open();
 }
 
 function loadWorkspacePage(url, signal) {
@@ -441,12 +480,12 @@ function loadWorkspacePage(url, signal) {
     case '/section-5': return loadReports(signal);
     case '/section-5/day': return loadReportDay(url.searchParams.get('date'), signal);
     case '/follow-ups': return loadFollowups(signal);
+    case '/changes': return loadRecentChanges(signal);
   }
 }
 
 function showWorkspacePage(url, mode) {
   const path = url.pathname;
-  const previous = workspacePath;
   workspacePath = path;
   for (const suggestions of dailyPartySuggestions) suggestions.close();
   closeTransferActions();
@@ -463,7 +502,7 @@ function showWorkspacePage(url, mode) {
     const full = workspaceUser.role === 'superadmin';
     $('#system-backup-title').textContent = full ? 'بک‌آپ کامل' : 'بک‌آپ مغازه';
     $('#system-backup-description').textContent = full
-      ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها و پیام‌ها در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.'
+      ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها، تاریخچه و پیام‌های قبلی در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.'
       : 'حواله‌ها و فیش‌های این مغازه در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند.';
     $('#shop-restore-description').hidden = full;
     $('#system-backup-confirm-label').hidden = !full;
@@ -477,7 +516,7 @@ function showWorkspacePage(url, mode) {
     main.hidden = main !== screen;
     main.classList.remove('screen-enter');
   }
-  if (!previous && workspaceUser.role !== 'superadmin') chat.start(workspaceUser);
+  $('#chat-launch').hidden = workspaceUser.role === 'superadmin' || path === '/changes';
   workspace.hidden = false;
   if (path === '/') {
     const id = Number(url.searchParams.get('transfer'));
@@ -506,6 +545,7 @@ function showWorkspacePage(url, mode) {
       ? `[data-transfer="${position.transferId}"] .thread-link`
       : `[data-result-transfer="${position.transferId}"]` + (position.receiptId ? `[data-result-receipt="${position.receiptId}"]` : ''));
     if (position) {
+      if (path === '/reports') { const details = result?.closest('details'); if (details) details.open = true; }
       const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
       window.scrollTo(0, top);
     } else if (savedScroll !== undefined) window.scrollTo(0, savedScroll);
@@ -1081,6 +1121,45 @@ async function copyMillionTomanAmount(total) {
   notify('مبلغ به میلیون تومان کپی شد.');
 }
 
+const changeLabels = {
+  'transfer-created': 'ثبت حواله', 'transfer-edited': 'ویرایش حواله', 'transfer-deleted': 'حذف حواله',
+  'receipt-created': 'ثبت فیش', 'receipt-edited': 'ویرایش فیش', 'receipt-deleted': 'حذف فیش',
+  'receipts-deleted': 'حذف گروهی فیش‌ها', 'registration-set': 'ثبت در سیستم',
+  'registration-moved': 'جابه‌جایی نشان ثبت', 'registration-removed': 'حذف نشان ثبت',
+  'registration-cleared': 'لغو ثبت در سیستم', 'fire-on': 'روشن کردن آتش', 'fire-off': 'برداشتن آتش',
+};
+
+async function loadRecentChanges(signal) {
+  const rows = await getPageData('recent-changes', signal);
+  signal?.throwIfAborted();
+  const list = $('#changes-list');
+  const fragment = document.createDocumentFragment();
+  let day;
+  for (const change of rows) {
+    const key = dayKey.format(new Date(change.created));
+    if (day !== key) { fragment.append(dateDivider(change.created)); day = key; }
+    const card = node(change.available ? 'a' : 'article', undefined, 'change-card');
+    if (change.available) {
+      card.href = '/?transfer=' + change.transfer_id;
+      card.dataset.resultTransfer = change.transfer_id;
+    }
+    const heading = node('div', undefined, 'change-heading');
+    const clock = node('time', time.format(new Date(change.created)));
+    clock.dateTime = change.created;
+    heading.append(node('strong', changeLabels[change.action] ?? 'تغییر'), clock);
+    card.append(heading, node('span', change.actor, 'change-actor'), node('p', change.subject));
+    if (change.amount !== null) {
+      const amount = node('span', undefined, 'change-amount');
+      amount.append(node('bdi', money(change.amount)), ' ', node('small', 'میلیون تومان'));
+      card.append(amount);
+    }
+    if (change.detail) card.append(node('small', change.detail));
+    fragment.append(card);
+  }
+  list.replaceChildren(fragment);
+  $('#changes-empty').hidden = rows.length > 0;
+}
+
 function dailyReceiptRow({ transfer, receipt, excess }, names) {
   const link = node('a', undefined, 'daily-transfer daily-receipt-row');
   link.href = '/?transfer=' + transfer.id;
@@ -1154,7 +1233,14 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   listHeader.append(node('span', 'فیش‌های امروز'), node('span', 'مبلغ (تومان)'));
   const list = node('div', undefined, 'daily-group');
   for (const row of rows) list.append(dailyReceiptRow(row, names));
-  section.append(listHeader, list);
+  const expression = node('div', undefined, 'daily-expression');
+  expression.dir = 'ltr';
+  // Terms and total share the same exact million-toman unit.
+  expression.textContent = dailyReceiptExpression(rows, total);
+  const unitLabel = node('small', 'مبالغ به میلیون تومان');
+  const details = node('details', undefined, 'daily-receipt-details');
+  details.append(node('summary', 'جزئیات فیش‌ها'), listHeader, list);
+  section.append(unitLabel, expression, details);
   return section;
 }
 
@@ -1899,6 +1985,7 @@ function createReceiptForm(transferId) {
   } else {
     form.append(amountEntry, description, submit);
   }
+  setupAmountFormatting(input);
   setupAmountKeypad(input);
   form.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -2214,7 +2301,9 @@ const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-
   .map(input => setupPartySuggestions(input, true));
 const dailyPartySuggestions = dailySearchFields.map(input => setupPartySuggestions(input, false, true));
 const receiptEditForm = $('#receipt-edit-form');
+setupAmountFormatting(transferForm.elements.amount);
 setupAmountKeypad(transferForm.elements.amount);
+setupAmountFormatting(receiptEditForm.elements.amount);
 setupAmountKeypad(receiptEditForm.elements.amount);
 const actions = $('#transfer-actions');
 const messageSelector = '[data-transfer], [data-receipt]';
@@ -2226,7 +2315,7 @@ function openTransferForm(transfer = null) {
   $('#transfer-title').textContent = transfer ? 'ویرایش حواله' : 'ثبت حواله بانکی';
   transferForm.querySelector('[type="submit"]').textContent = transfer ? 'ذخیرهٔ تغییرات' : 'ثبت حواله';
   if (transfer) {
-    transferForm.elements.amount.value = money(transfer.amount, false);
+    transferForm.elements.amount.value = money(transfer.amount);
     for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
   }
   transferDialog.showModal();
@@ -2525,7 +2614,7 @@ $('#edit-transfer').addEventListener('click', () => {
     openTransferForm(action.item);
   } else {
     editingReceipt = action.item.id;
-    receiptEditForm.elements.amount.value = money(action.item.amount, false);
+    receiptEditForm.elements.amount.value = money(action.item.amount);
     receiptEditForm.elements.trackingCode.value = action.item.tracking_code;
     $('#receipt-dialog').showModal();
   }
@@ -2943,11 +3032,13 @@ bindForm($('#contact-delete-form'), () => api('contacts/' + deletingContact, {},
   await loadContacts();
   $('#contact-search').focus();
 });
-const chat = createChat(api, dateDivider);
-$('#chat-launch').addEventListener('click', () => {
-  navigation?.abort();
-  closeTransferActions();
-  chat.open();
+$('#chat-launch').addEventListener('click', () => navigateWorkspace(new URL('/changes', location.href), 'push'));
+$('#changes-refresh').addEventListener('click', async () => {
+  const button = $('#changes-refresh');
+  if (button.disabled) return;
+  button.disabled = true;
+  try { await loadRecentChanges(); } catch (issue) { notify(issue.message); }
+  finally { button.disabled = false; }
 });
 api('me').then(showWorkspace).catch(error => {
   showLogin();

@@ -128,6 +128,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.receipts[0].registration_checkpoint, 1);
     assert.equal(snapshot.tables.contacts[0].name, 'مخاطب اصلی');
     assert.equal(snapshot.tables.chat_messages[0].message, 'پیام اصلی');
+    assert.ok(snapshot.tables.recent_changes.some(row => row.action === 'receipt-created'));
     assert.equal(snapshot.tables.transfer_followups[0].result, 'تأیید دریافت شد');
     assert.equal(snapshot.tables.transfer_followups[0].pending, 1);
     const addedAt = snapshot.tables.transfer_followups[0].added_at;
@@ -139,6 +140,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
+    delete legacy.tables.recent_changes;
     for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
     for (const receipt of legacy.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
     const legacyFile = await encodeFullBackup(legacy, filePassword);
