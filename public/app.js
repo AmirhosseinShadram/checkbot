@@ -116,7 +116,7 @@ function pushWorkspaceEntry(url, resultPosition = null) {
   history.pushState(state, '', url);
 }
 
-function money(value, grouped = true) {
+function money(value, grouped = false) {
   const amount = BigInt(value);
   const absolute = amount < 0n ? -amount : amount;
   const fraction = String(absolute % unit).padStart(9, '0').replace(/0+$/, '');
@@ -1126,11 +1126,8 @@ async function copyAmountText(value, successMessage) {
 }
 
 const changeLabels = {
-  'transfer-created': 'ثبت حواله', 'transfer-edited': 'ویرایش حواله', 'transfer-deleted': 'حذف حواله',
-  'receipt-created': 'ثبت فیش', 'receipt-edited': 'ویرایش فیش', 'receipt-deleted': 'حذف فیش',
-  'receipts-deleted': 'حذف گروهی فیش‌ها', 'registration-set': 'ثبت در سیستم',
-  'registration-moved': 'جابه‌جایی نشان ثبت', 'registration-removed': 'حذف نشان ثبت',
-  'registration-cleared': 'لغو ثبت در سیستم', 'fire-on': 'روشن کردن آتش', 'fire-off': 'برداشتن آتش',
+  'transfer-deleted': 'حذف حواله', 'receipt-deleted': 'حذف فیش', 'receipts-deleted': 'حذف گروهی فیش‌ها',
+  'overpayment': 'اضافه‌واریز', 'fire-shortage': 'آتش‌زدن حواله ناقص',
 };
 
 async function loadRecentChanges(signal) {
@@ -1154,6 +1151,8 @@ async function loadRecentChanges(signal) {
     card.append(heading, node('span', change.actor, 'change-actor'), node('p', change.subject));
     if (change.amount !== null) {
       const amount = node('span', undefined, 'change-amount');
+      if (change.action === 'overpayment') amount.append('مازاد: ');
+      if (change.action === 'fire-shortage') amount.append('کسری: ');
       amount.append(node('bdi', money(change.amount)), ' ', node('small', 'میلیون تومان'));
       card.append(amount);
     }
@@ -1187,11 +1186,11 @@ function dailyReceiptRow({ transfer, receipt, excess }, names) {
   info.append(clock);
   if (excess > 0n) {
     const badge = node('span', 'اضافه‌واریز: ', 'balance-badge balance-excess daily-receipt-excess');
-    badge.append(node('bdi', tomanAmount(excess)), ' تومان');
+    badge.append(node('bdi', tomanAmount(excess, { grouped: false })), ' تومان');
     info.append(badge);
   }
   const amount = node('div', undefined, 'daily-receipt-amount');
-  amount.append(node('bdi', tomanAmount(receipt.amount)));
+  amount.append(node('bdi', tomanAmount(receipt.amount, { grouped: false })));
   const arrow = node('span', '‹', 'daily-receipt-arrow');
   arrow.setAttribute('aria-hidden', 'true');
   link.append(info, amount, arrow);
@@ -2348,7 +2347,7 @@ function openTransferForm(transfer = null) {
   $('#transfer-title').textContent = transfer ? 'ویرایش حواله' : 'ثبت حواله بانکی';
   transferForm.querySelector('[type="submit"]').textContent = transfer ? 'ذخیرهٔ تغییرات' : 'ثبت حواله';
   if (transfer) {
-    transferForm.elements.amount.value = money(transfer.amount);
+    transferForm.elements.amount.value = money(transfer.amount, true);
     for (const field of ['sender', 'description', 'recipient']) transferForm.elements[field].value = transfer[field];
   }
   transferDialog.showModal();
@@ -2670,7 +2669,7 @@ $('#edit-transfer').addEventListener('click', () => {
     openTransferForm(action.item);
   } else {
     editingReceipt = action.item.id;
-    receiptEditForm.elements.amount.value = money(action.item.amount);
+    receiptEditForm.elements.amount.value = money(action.item.amount, true);
     receiptEditForm.elements.trackingCode.value = action.item.tracking_code;
     $('#receipt-dialog').showModal();
   }

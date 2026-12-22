@@ -579,10 +579,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const { body: changes } = await request('/api/recent-changes', { cookie: admin.cookie });
     assert.ok(changes.length <= 100);
     assert.deepEqual(changes.map(row => row.id), changes.map(row => row.id).sort((a,b) => b-a));
-    for (const action of ['transfer-created', 'transfer-edited', 'transfer-deleted', 'receipt-created', 'receipt-edited', 'receipt-deleted',
-      'receipts-deleted', 'registration-set', 'registration-moved', 'registration-removed', 'fire-on', 'fire-off']) {
+    for (const action of ['transfer-deleted', 'receipt-deleted', 'receipts-deleted']) {
       assert.ok(changes.some(row => row.action === action), 'missing history action: ' + action);
     }
+    assert.ok(changes.every(row => ['transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage'].includes(row.action)));
     const lastBatch = changes.find(row => row.action === 'receipts-deleted');
     assert.equal(lastBatch.detail, '2 فیش');
     await request('/api/recent-changes', { status: 401 });

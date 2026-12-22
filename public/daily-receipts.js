@@ -2,6 +2,7 @@ import { contactKey, normalizeDigits } from './contact-name.js';
 
 const dayKey = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' });
 const number = new Intl.NumberFormat('fa-IR');
+const ungroupedNumber = new Intl.NumberFormat('fa-IR', { useGrouping: false });
 const byRegistration = (first, second) => first.created.localeCompare(second.created) || first.id - second.id;
 
 const normalizedName = name => contactKey(normalizeDigits(name ?? ''));
@@ -46,14 +47,14 @@ export function dailyReceipts(transfers, filters, day) {
 }
 
 // Amounts are stored in thousandths of a toman. Do not convert through Number.
-export function tomanAmount(value, { localized = true } = {}) {
+export function tomanAmount(value, { localized = true, grouped = true } = {}) {
   const amount = BigInt(value);
   const absolute = amount < 0n ? -amount : amount;
   const whole = absolute / 1000n;
   const fraction = String(absolute % 1000n).padStart(3, '0').replace(/0+$/, '');
   const sign = amount < 0n ? '-' : '';
   if (!localized) return sign + whole + (fraction ? '.' + fraction : '');
-  return sign + number.format(whole)
+  return sign + (grouped ? number : ungroupedNumber).format(whole)
     + (fraction ? '٫' + fraction.replace(/\d/g, digit => number.format(Number(digit))) : '');
 }
 

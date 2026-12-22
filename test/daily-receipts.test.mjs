@@ -63,6 +63,7 @@ test('receipts are sorted individually across different transfers with stable id
 
 test('full toman display and clipboard value preserve exact large and fractional amounts', () => {
   assert.equal(tomanAmount(850000000000n), '۸۵۰٬۰۰۰٬۰۰۰');
+  assert.equal(tomanAmount(850000000001n, { grouped: false }), '۸۵۰۰۰۰۰۰۰٫۰۰۱');
   assert.equal(tomanAmount(850000000000n, { localized: false }), '850000000');
   assert.equal(tomanAmount(7000000005500000001n, { localized: false }), '7000000005500000.001');
   assert.equal(tomanAmount(3000000001n), '۳٬۰۰۰٬۰۰۰٫۰۰۱');

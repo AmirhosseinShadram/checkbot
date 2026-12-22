@@ -125,13 +125,40 @@ test('legacy shop migration and tenant boundaries across roles and record IDs', 
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'heart', active: true }, status: 404 });
     await api('reactions', two, { data: { target: 'transfer', id: transfer.id, emoji: 'fire', active: true }, status: 404 });
     await api('transfers/' + transfer.id + '/system-registration', two, mutate('PATCH', 404, { registered: true }));
+    // Only deletions and balance exceptions are visible, not routine changes.
+    assert.deepEqual((await api('recent-changes', clerk.cookie)).body, []);
+    const fire = active => api('reactions', clerk.cookie, { data: { target: 'transfer', id: transfer.id, emoji: 'fire', active } });
+    await fire(true); await fire(true); await fire(false);
+    const { body: extra } = await api('transfers/' + transfer.id + '/receipts', one, { data: { amount: '4' }, status: 201 });
+    await fire(true); await fire(false); // exactly paid; no shortage warning.
+    const extraPath = 'receipts/' + extra.id;
+    await api(extraPath, one, mutate('PATCH', 200, { amount: '6.000000001' }));
+    await api(extraPath, one, mutate('PATCH', 200, { trackingCode: 'فقط توضیح' }));
+    await api(extraPath, one, mutate('PATCH', 200, { amount: '5' }));
+    const transferPath = 'transfers/' + transfer.id;
+    await api(transferPath, one, mutate('PATCH', 200, { amount: '9', sender: 'فروشنده', recipient: 'گیرنده خصوصی' }));
+    await api(transferPath, one, mutate('PATCH', 200, { amount: '10', sender: 'فروشنده', recipient: 'گیرنده خصوصی' }));
+    await fire(true); await fire(false); // overpaid; no shortage warning.
+    const { body: extra2 } = await api(transferPath + '/receipts', one, { data: { amount: '3' }, status: 201 });
+    await api('receipts/' + extra2.id, one, mutate('DELETE', 200));
+    await api(extraPath, one, mutate('DELETE', 200));
     const { body: changes } = await api('recent-changes', clerk.cookie);
-    assert.deepEqual(changes.map(item => item.action), ['receipt-created', 'transfer-created']);
-    assert.equal(changes[1].actor, 'حسابدار یک');
-    assert.equal(changes[0].amount, '6000000000');
-    assert.equal(changes[0].transfer_id, transfer.id);
-    assert.equal(changes[0].available, 1);
-    assert.ok(Number.isFinite(Date.parse(changes[0].created)));
+    assert.deepEqual(changes.map(item => [item.action, item.amount]), [
+      ['receipt-deleted', '5000000000'], ['receipt-deleted', '3000000000'], ['overpayment', '4000000000'],
+      ['overpayment', '2000000000'], ['overpayment', '2000000001'], ['fire-shortage', '4000000000'],
+    ]);
+    assert.ok(changes.every(item => item.transfer_id === transfer.id && item.available === 1 && Number.isFinite(Date.parse(item.created))));
+    assert.equal(changes.at(-1).actor, 'حسابدار یک');
+    assert.match(changes.at(-1).subject, /گیرنده خصوصی/);
+    // More than 100 newer ordinary audit rows must not bury an older alert.
+    const auditDb = new DatabaseSync(dbPath);
+    try {
+      auditDb.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<105)
+        INSERT INTO recent_changes (shop_id, actor, action, transfer_id, subject, amount, detail, created)
+        SELECT t.shop_id, 'test', 'transfer-edited', t.id, 'test', t.amount, '', t.created
+        FROM transfers t CROSS JOIN n WHERE t.id = ?`).run(transfer.id);
+    } finally { auditDb.close(); }
+    assert.deepEqual((await api('recent-changes', clerk.cookie)).body, changes);
     assert.deepEqual((await api('recent-changes', two)).body, []);
     await api('recent-changes', owner.cookie, { status: 403 });
 

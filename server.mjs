@@ -109,6 +109,8 @@ try {
       subject TEXT NOT NULL, amount TEXT, detail TEXT NOT NULL, created TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS recent_changes_by_shop ON recent_changes(shop_id, id DESC);
+    CREATE INDEX IF NOT EXISTS recent_changes_alerts_by_shop ON recent_changes(shop_id, id DESC)
+      WHERE action IN ('transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage');
   `);
 
   if (!receiptColumns.includes('system_registered')) {
@@ -678,6 +680,20 @@ function recordChange(user, action, transfer, amount = null, detail = '') {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, user.shop_id, user.name, action, transfer.id, subject, amount, detail, now());
 }
 
+// Amounts are integer strings and can exceed SQLite's signed 64-bit SUM.
+function receiptPaidTotal(shop, transferId) {
+  return all('SELECT amount FROM receipts WHERE shop_id = ? AND transfer_id = ? AND deleted_at IS NULL', shop, transferId)
+    .reduce((total, receipt) => total + BigInt(receipt.amount), 0n);
+}
+
+// Notify only when the excess is new or increases; store its exact total at
+// the time of the mutation, even if later edits or deletions change the balance.
+function recordOverpaymentIncrease(user, transfer, beforeDifference, afterDifference, detail) {
+  if (afterDifference > 0n && afterDifference > beforeDifference) {
+    recordChange(user, 'overpayment', transfer, String(afterDifference), detail);
+  }
+}
+
 function saveReaction(user, { target, id, emoji, active }) {
   if (target !== 'transfer' || !Number.isSafeInteger(id) || id < 1
       || !['fire', 'heart'].includes(emoji) || typeof active !== 'boolean') {
@@ -689,6 +705,10 @@ function saveReaction(user, { target, id, emoji, active }) {
     if (Boolean(message.heart_closed) !== active) {
       run('UPDATE transfers SET heart_closed = ? WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', Number(active), id, user.shop_id);
       recordChange(user, active ? 'fire-on' : 'fire-off', message, message.amount);
+      if (active) {
+        const shortage = BigInt(message.amount) - receiptPaidTotal(user.shop_id, id);
+        if (shortage > 0n) recordChange(user, 'fire-shortage', message, String(shortage));
+      }
     }
     return { active };
   });
@@ -883,7 +903,9 @@ async function route(request, response, path) {
   if (method === 'GET' && path === '/api/recent-changes') {
     return all(`SELECT c.id, c.actor, c.action, c.transfer_id, c.subject, c.amount, c.detail, c.created,
       EXISTS(SELECT 1 FROM transfers t WHERE t.id = c.transfer_id AND t.shop_id = c.shop_id AND t.deleted_at IS NULL) AS available
-      FROM recent_changes c WHERE c.shop_id = ? ORDER BY c.id DESC LIMIT 100`, shop);
+      FROM recent_changes c WHERE c.shop_id = ?
+        AND c.action IN ('transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage')
+      ORDER BY c.id DESC LIMIT 100`, shop);
   }
   if (path === '/api/follow-ups') {
     if (method === 'GET') return followupRows(user);
@@ -1099,7 +1121,12 @@ async function route(request, response, path) {
             && recipient === transfer.recipient) return { id };
         run('UPDATE transfers SET amount = ?, sender = ?, description = ?, recipient = ? WHERE id = ? AND shop_id = ?',
           value, sender, description, recipient, id, shop);
-        recordChange(user, 'transfer-edited', { id, sender, description, recipient }, value);
+        const updated = { id, sender, description, recipient, amount: value };
+        recordChange(user, 'transfer-edited', updated, value);
+        if (value !== transfer.amount) {
+          const paid = receiptPaidTotal(shop, id);
+          recordOverpaymentIncrease(user, updated, paid - BigInt(transfer.amount), paid - BigInt(value), 'پس از ویرایش مبلغ حواله');
+        }
       }
       return { id };
     });
@@ -1156,6 +1183,10 @@ async function route(request, response, path) {
         if (value === receipt.amount && code === receipt.tracking_code) return { id };
         run('UPDATE receipts SET amount = ?, tracking_code = ? WHERE id = ? AND shop_id = ?', value, code, id, shop);
         recordChange(user, 'receipt-edited', transfer, value);
+        if (value !== receipt.amount) {
+          const after = receiptPaidTotal(shop, transfer.id) - BigInt(transfer.amount);
+          recordOverpaymentIncrease(user, transfer, after - BigInt(value) + BigInt(receipt.amount), after, 'پس از ویرایش مبلغ فیش');
+        }
       }
       if (receipt.system_registered) {
         run(`UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE transfer_id = ? AND shop_id = ?
@@ -1184,6 +1215,8 @@ async function route(request, response, path) {
       `, shop, transfer.id, value, note, code, user.id, timestamp);
       run('UPDATE transfers SET system_registered = 0 WHERE id = ? AND shop_id = ?', transfer.id, shop);
       recordChange(user, 'receipt-created', transfer, value);
+      const after = receiptPaidTotal(shop, transfer.id) - BigInt(transfer.amount);
+      recordOverpaymentIncrease(user, transfer, after - BigInt(value), after, 'پس از ثبت فیش');
       return result.lastInsertRowid;
     });
     response.statusCode = 201;
