@@ -167,3 +167,30 @@ test('desktop bare Control focuses receipt amount, exits selection, and preserve
   ctrl(); assert.equal(opens, 1);
   press(); listeners.keydown(event('c', doc.activeElement)); release(); assert.equal(opens, 1);
 });
+
+test('desktop receipt left/right navigates the RTL fields and does not submit or intercept other keys', () => {
+  let handler, active;
+  const fields = ['amount', 'description', 'submit'].map(name => ({
+    name, disabled: false, focus() { active = this; },
+  }));
+  const [input, description, submit] = fields;
+  const form = { hidden: false, addEventListener: (_, fn) => { handler = fn; } };
+  const ctx = vm.createContext({ desktopKeyboard: true, input, description, submit, form });
+  vm.runInContext(extract("  form.addEventListener('keydown', event => {\n    if (!desktopKeyboard || form.hidden", "  form.addEventListener('keydown', event => {\n    if (event.key !== 'Enter'"), ctx);
+  active = input;
+  const press = (key, extra = {}) => { const e = event(key, active, extra); handler(e); return e.defaultPrevented; };
+  assert.equal(press('ArrowRight'), true); assert.equal(active, input);
+  assert.equal(press('ArrowLeft'), true); assert.equal(active, description);
+  assert.equal(press('ArrowLeft'), true); assert.equal(active, submit);
+  assert.equal(press('ArrowLeft'), true); assert.equal(active, submit);
+  assert.equal(press('ArrowRight'), true); assert.equal(active, description);
+  assert.equal(press('ArrowRight'), true); assert.equal(active, input);
+  for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
+    assert.equal(press('ArrowLeft', extra), false); assert.equal(active, input);
+  }
+  for (const key of ['Enter', 'Tab', 'ArrowUp', 'ArrowDown', '1']) assert.equal(press(key), false);
+  submit.disabled = true; active = description;
+  assert.equal(press('ArrowLeft'), true); assert.equal(active, description);
+  form.hidden = true; assert.equal(press('ArrowRight'), false); form.hidden = false;
+  ctx.desktopKeyboard = false; assert.equal(press('ArrowRight'), false); assert.equal(active, description);
+});

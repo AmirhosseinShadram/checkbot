@@ -2007,6 +2007,18 @@ function createReceiptForm(transferId) {
   setupAmountFormatting(input);
   setupAmountKeypad(input);
   form.addEventListener('keydown', event => {
+    if (!desktopKeyboard || form.hidden || event.defaultPrevented || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const fields = [input, description, submit];
+    const index = fields.indexOf(event.target);
+    if (index < 0) return;
+    // The form is RTL: the amount is on the right, the submit button on the left.
+    event.preventDefault();
+    const next = fields[index + (event.key === 'ArrowLeft' ? 1 : -1)];
+    if (next && !next.disabled) next.focus({ preventScroll: true });
+  });
+  form.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.target !== input && event.target !== description) return;
     event.preventDefault();
