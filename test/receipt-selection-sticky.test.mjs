@@ -115,7 +115,7 @@ test('copying the sum uses the same exact million-toman formatter as daily total
 });
 
 test('copying selected receipts follows display order, exact amounts and selection permissions', async () => {
-  const { dailyReceiptExpression } = await import('../public/daily-receipts.js');
+  const { dailyReceiptExpression, millionTomanAmount } = await import('../public/daily-receipts.js');
   const handlers = {}, values = [];
   const receiptSelectionIds = new Set([3, 1, 2, 4, 99]);
   const receiptSort = { value: 'date' };
@@ -129,7 +129,7 @@ test('copying selected receipts follows display order, exact amounts and selecti
   const ctx = vm.createContext({
     $: selector => ({ addEventListener: (_, fn) => { handlers[selector] = fn; } }),
     receiptSelectionTransfer: 9, selected: 9, receiptSelectionIds, receiptSort,
-    transfers: [{ id: 9, receipts }], dailyReceiptExpression,
+    transfers: [{ id: 9, receipts }], dailyReceiptExpression, millionTomanAmount,
     copyAmountText: value => values.push(value),
   });
   vm.runInContext(app.slice(app.indexOf('function byRegistration('), app.indexOf('function datedEntries(')), ctx);
@@ -146,7 +146,13 @@ test('copying selected receipts follows display order, exact amounts and selecti
   ]);
   assert.deepEqual(receipts.map(receipt => receipt.id), [1, 2, 3, 4, 5]);
   receiptSelectionIds.clear(); copy();
+  receiptSelectionIds.add(2); copy();
+  assert.equal(values.at(-1), '100');
+  receiptSelectionIds.clear(); receiptSelectionIds.add(3); copy();
+  assert.equal(values.at(-1), '200.500000001');
   receiptSelectionIds.add(4); copy();
+  assert.equal(values.at(-1), '200.500000001');
+  receiptSelectionIds.clear(); receiptSelectionIds.add(4); copy();
   receiptSelectionIds.add(1); ctx.selected = 10; copy();
-  assert.equal(values.length, 3);
+  assert.equal(values.length, 6);
 });

@@ -1948,7 +1948,9 @@ $('#receipt-selection-copy-items').addEventListener('click', () => {
     receipt.canEdit && receiptSelectionIds.has(receipt.id)), receiptSort.value);
   if (!receipts.length) return;
   const total = selectedReceiptTotal(receipts, receiptSelectionIds);
-  copyAmountText(dailyReceiptExpression(receipts.map(receipt => ({ receipt })), total), 'فیش‌ها کپی شدند.');
+  const value = receipts.length === 1 ? millionTomanAmount(total)
+    : dailyReceiptExpression(receipts.map(receipt => ({ receipt })), total);
+  copyAmountText(value, 'فیش‌ها کپی شدند.');
 });
 $('#receipt-delete-selected').addEventListener('click', () => {
   if (!receiptSelectionIds.size || receiptSelectionTransfer !== selected) return;
