@@ -538,7 +538,7 @@ function showWorkspacePage(url, mode) {
     back.setAttribute('aria-label', backLabel);
     back.title = backLabel;
     window.scrollTo(0, savedScroll ?? 0);
-    if (!touchNavigation) back.focus({ preventScroll: true });
+    if (!(desktopKeyboard && focusReceiptAmount()) && !touchNavigation) back.focus({ preventScroll: true });
   } else {
     const position = mode === 'pop' ? history.state?.resultPosition : null;
     const result = position && screen.querySelector(path === '/'
@@ -2408,26 +2408,49 @@ transferForm.addEventListener('keydown', event => {
   else transferForm.requestSubmit();
 });
 
-let bareControl = false;
+let bareControl = null;
 function canOpenWithControl() {
   return workspaceUser && workspacePath === '/' && selected === null && !navigation
     && !$('#ledger').hidden && !document.querySelector('dialog[open]') && actions.hidden;
 }
+
+function canFocusReceiptWithControl() {
+  return desktopKeyboard && workspaceUser && workspacePath === '/' && selected !== null && !navigation
+    && !workspace.hidden && !$('#detail').hidden && !document.querySelector('dialog[open]');
+}
+
+function focusReceiptAmount({ leaveSelection = false } = {}) {
+  const form = $('#conversation .receipt-form');
+  const input = form?.elements.amount;
+  if (!input || input.disabled || input.readOnly || form.dataset.transferId !== String(selected)) return false;
+  if (form.hidden && leaveSelection && receiptSelectionTransfer === selected) changeReceiptSelectionMode(false);
+  if (form.hidden) return false;
+  if (document.activeElement !== input) input.focus({ preventScroll: true });
+  return document.activeElement === input;
+}
+
 document.addEventListener('keydown', event => {
-  if (event.key === 'Control') {
-    if (!event.repeat) bareControl = !event.altKey && !event.metaKey && !event.shiftKey && canOpenWithControl();
-  } else {
-    bareControl = false;
+  if (event.key !== 'Control') {
+    bareControl = null;
+    return;
   }
-});
+  if (event.repeat) return;
+  bareControl = !event.altKey && !event.metaKey && !event.shiftKey
+    && (canOpenWithControl() || canFocusReceiptWithControl()) ? { transferId: selected } : null;
+}, { capture: true });
 document.addEventListener('keyup', event => {
   if (event.key !== 'Control') return;
-  const open = bareControl && !event.ctrlKey && canOpenWithControl();
-  bareControl = false;
-  if (open) openTransferForm();
+  const pending = bareControl;
+  bareControl = null;
+  if (!pending || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || pending.transferId !== selected) return;
+  if (canOpenWithControl()) openTransferForm();
+  else if (canFocusReceiptWithControl()) {
+    if (!actions.hidden) closeTransferActions();
+    focusReceiptAmount({ leaveSelection: true });
+  }
 });
-document.addEventListener('pointerdown', () => { bareControl = false; });
-window.addEventListener('blur', () => { bareControl = false; });
+document.addEventListener('pointerdown', () => { bareControl = null; }, { capture: true });
+window.addEventListener('blur', () => { bareControl = null; });
 
 function setupPartySuggestions(input, byCode = false, rememberSelection = byCode) {
   const list = $('#' + input.getAttribute('aria-controls'));
@@ -2979,7 +3002,7 @@ bindForm(transferForm, async data => {
     const url = new URL('/', location.href);
     url.searchParams.set('transfer', id);
     await navigateWorkspace(url, 'push');
-    if (selected === id && (!useAmountKeypad || matchMedia('(pointer: fine)').matches)) {
+    if (selected === id && !desktopKeyboard && (!useAmountKeypad || matchMedia('(pointer: fine)').matches)) {
       $('.receipt-form input[name="amount"]')?.focus();
     }
   } else if (!created && selected === id) await refreshSavedDetail(id);

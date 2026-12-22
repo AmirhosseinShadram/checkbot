@@ -124,3 +124,46 @@ test('cancelling deregistration prevents any API mutation', async () => {
   await ctx.saveRegistration({ id: 1, receipts: [{ id: 1, registration_checkpoint: true }] }, 0);
   assert.equal(confirmations, 1); assert.equal(requests, 0);
 });
+
+test('desktop bare Control focuses receipt amount, exits selection, and preserves shortcuts and dialogs', () => {
+  const listeners = {}, windowEvents = {};
+  let focuses = 0, cancels = 0, opens = 0, menuCloses = 0, modal = false;
+  const doc = { activeElement: {}, addEventListener: (type, fn) => { listeners[type] = fn; },
+    querySelector: () => modal ? {} : null };
+  const input = { focus() { focuses++; doc.activeElement = this; } };
+  const form = { hidden: false, dataset: { transferId: '9' }, elements: { amount: input } };
+  const ledger = { hidden: true }, detail = { hidden: false }, actions = { hidden: true };
+  const ctx = vm.createContext({
+    desktopKeyboard: true, workspaceUser: {}, workspacePath: '/', selected: 9, navigation: null,
+    workspace: { hidden: false }, actions, receiptSelectionTransfer: null, document: doc,
+    $: selector => ({ '#ledger': ledger, '#detail': detail, '#conversation .receipt-form': form })[selector],
+    window: { addEventListener: (type, fn) => { windowEvents[type] = fn; } },
+    changeReceiptSelectionMode: active => { assert.equal(active, false); cancels++; form.hidden = false; ctx.receiptSelectionTransfer = null; },
+    openTransferForm: () => { opens++; },
+    closeTransferActions: () => { menuCloses++; actions.hidden = true; },
+  });
+  vm.runInContext(extract('let bareControl =', 'function setupPartySuggestions('), ctx);
+  const press = () => listeners.keydown(event('Control', doc.activeElement, { ctrlKey: true }));
+  const release = () => listeners.keyup(event('Control', doc.activeElement, { ctrlKey: false }));
+  const ctrl = () => { press(); release(); };
+  ctrl(); assert.equal(doc.activeElement, input); assert.equal(focuses, 1);
+  ctrl(); assert.equal(focuses, 1);
+  doc.activeElement = {}; form.hidden = true; ctx.receiptSelectionTransfer = 9;
+  ctrl(); assert.equal(cancels, 1); assert.equal(doc.activeElement, input);
+  doc.activeElement = {}; actions.hidden = false;
+  ctrl(); assert.equal(menuCloses, 1); assert.equal(focuses, 3);
+  doc.activeElement = {};
+  for (const key of ['c', 'v', 'a', 'Shift']) {
+    press(); listeners.keydown(event(key, doc.activeElement, { ctrlKey: true })); release();
+  }
+  press(); listeners.pointerdown(); release();
+  press(); windowEvents.blur(); release();
+  modal = true; ctrl(); modal = false;
+  ctx.desktopKeyboard = false; ctrl(); ctx.desktopKeyboard = true;
+  ctx.navigation = {}; ctrl(); ctx.navigation = null;
+  assert.equal(focuses, 3);
+  press(); ctx.selected = 10; release(); assert.equal(focuses, 3);
+  ctx.selected = null; ledger.hidden = false; detail.hidden = true;
+  ctrl(); assert.equal(opens, 1);
+  press(); listeners.keydown(event('c', doc.activeElement)); release(); assert.equal(opens, 1);
+});
