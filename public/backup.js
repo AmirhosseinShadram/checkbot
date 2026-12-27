@@ -1,4 +1,4 @@
-import { contactKey, normalizeDigits as digits } from './contact-name.js';
+import { contactKey, normalizeDigits as digits, wordPrefixMatch } from './contact-name.js';
 
 const scale = 1000000000n;
 
@@ -10,6 +10,7 @@ function searchAmount(value) {
 }
 
 const textMatch = (value, term) => contactKey(digits(value || '')).includes(term);
+const prefixMatch = (value, term) => wordPrefixMatch(contactKey(digits(value || '')), term);
 
 const offlineStyle = `
 *{box-sizing:border-box}
@@ -212,7 +213,7 @@ export function createBackup({
     const selected = page.querySelector(`[name="${field}"]`).dataset.selectedContact;
     const name = selected === value ? selected : contactNameByCode(value);
     const term = contactKey(digits(name ?? value));
-    const matches = name === undefined ? party => textMatch(party, term)
+    const matches = name === undefined ? party => prefixMatch(party, term)
       : party => contactKey(digits(party)) === term;
     return { term, matches };
   }
@@ -265,7 +266,7 @@ export function createBackup({
       const day = dayKey.format(new Date(transfer.created));
       if ((start && day < start) || (end && day > end)) continue;
       if (!sender.matches(transfer.sender) || !recipient.matches(transfer.recipient)
-          || !textMatch(transfer.description, description)) continue;
+          || !prefixMatch(transfer.description, description)) continue;
       if (transferAmount !== undefined && BigInt(transfer.amount) !== transferAmount) continue;
       let matchedReceipts;
       if (receiptFilter) {

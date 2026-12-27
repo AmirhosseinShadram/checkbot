@@ -2966,7 +2966,7 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
       return;
     }
     const activeId = transferKeyboard && !list.hidden ? matches[active]?.id : undefined;
-    matches = contactMatches(input.value, byCode, input.form === dailySearchForm);
+    matches = contactMatches(input.value, byCode, byCode || input.form === dailySearchForm);
     list.replaceChildren(...matches.map(contact => {
       const option = node('button', contact.name, 'party-option');
       option.type = 'button';
