@@ -93,6 +93,8 @@ export function replaceWithFullBackup(db, snapshot) {
       if (!row || Array.isArray(row) || typeof row !== 'object') return row;
       return { added_at: null, pending: row.result === null ? 1 : 0, ...row };
     }) : savedRows;
+    if (table === 'daily_checklist' && Array.isArray(rows)) rows = rows.map(row =>
+      row && typeof row === 'object' && !Array.isArray(row) ? { completed_by: null, ...row } : row);
     if (table === 'transfers' && Array.isArray(rows)) rows = rows.map(row =>
       row && typeof row === 'object' && !Array.isArray(row) ? { system_registered: 0, ...row } : row);
     if (table === 'receipts' && Array.isArray(rows)) rows = rows.map(row =>

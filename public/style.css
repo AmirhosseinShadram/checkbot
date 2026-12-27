@@ -923,7 +923,7 @@ a.menu-row::after {
 .daily-checklist-status { padding: 6px 12px 10px; color: var(--muted); }
 .daily-checklist-list { margin: 0; padding: 0; list-style: none; }
 .daily-checklist-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, auto); align-items: center;
   gap: 4px; padding: 3px 8px; border-top: 1px solid var(--line);
 }
 .daily-checklist-toggle {
@@ -940,6 +940,11 @@ a.menu-row::after {
   padding: 10px 6px; min-height: 44px; font-size: 1rem; overflow-wrap: anywhere;
 }
 .daily-checklist-row.is-completed .daily-checklist-name { color: var(--muted); }
+.daily-checklist-actor {
+  color: var(--muted); font-size: .75rem; text-align: end; justify-self: end;
+  max-width: clamp(5rem, 28vw, 11rem); min-width: 0; overflow-wrap: anywhere;
+  padding-inline-end: 6px;
+}
 .daily-back-today { margin-bottom: 10px; width: 100%; }
 #daily-search-form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #daily-search-form label { min-width: 0; gap: 4px; font-size: .875rem; font-weight: 600; }

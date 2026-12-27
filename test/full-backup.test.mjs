@@ -135,6 +135,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     assert.equal(snapshot.tables.sessions, undefined);
     assert.equal(snapshot.tables.users.filter(user => user.username === 'clerk').length, 2);
     assert.equal(snapshot.tables.daily_checklist.length, 1);
+    assert.equal(snapshot.tables.daily_checklist[0].completed_by, 'مدیر سامانه');
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
     assert.equal(snapshot.tables.receipts[0].system_registered, 1);
@@ -149,6 +150,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const oldFollowupSnapshot = structuredClone(snapshot);
     delete oldFollowupSnapshot.tables.transfer_followups[0].pending;
     delete oldFollowupSnapshot.tables.transfer_followups[0].added_at;
+    delete oldFollowupSnapshot.tables.daily_checklist[0].completed_by;
     for (const receipt of oldFollowupSnapshot.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
     const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, filePassword);
     const legacy = structuredClone(snapshot);
@@ -192,7 +194,9 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/login', { data: { username: 'clerk', password: adminPassword }, status: 401 });
     const restoredClerk = await login('clerk', newClerkPassword);
     assert.equal((await (await request('/api/me', { cookie: restoredClerk })).json()).id, newClerkId);
-    assert.equal((await (await request(checkPath, { cookie: signedIn })).json())[0].completed, true);
+    const [restoredTick] = await (await request(checkPath, { cookie: signedIn })).json();
+    assert.equal(restoredTick.completed, true);
+    assert.equal(restoredTick.completedBy, 'مدیر سامانه');
     const contacts = await (await request('/api/contacts', { cookie: signedIn })).json();
     assert.deepEqual(contacts.map(contact => contact.name), ['مخاطب اصلی']);
     const transfers = await (await request('/api/transfers', { cookie: signedIn })).json();
@@ -213,6 +217,9 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const signedInRoot = await login('superadmin', superPassword);
     await restore(oldFollowupFile, { cookie: signedInRoot });
     const oldFollowupAdmin = await login('admin', adminPassword);
+    const [anonymousTick] = await (await request(checkPath, { cookie: oldFollowupAdmin })).json();
+    assert.equal(anonymousTick.completed, true);
+    assert.equal(anonymousTick.completedBy, null);
     const oldFollowups = await (await request('/api/follow-ups', { cookie: oldFollowupAdmin })).json();
     assert.equal(oldFollowups[0].transfer.followup_pending, 0);
     assert.equal(oldFollowups[0].transfer.receipts[0].system_registered, 1);

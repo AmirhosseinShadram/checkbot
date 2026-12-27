@@ -42,3 +42,14 @@ export function formatAmountEntry(value, caret = value.length) {
   }
   return { value: grouped, caret: position };
 }
+
+// A draft allows a trailing decimal point, but only one separator and the
+// server's existing precision. Grouping commas are added by the formatter.
+export function isAmountDraft(value) {
+  return /^[0-9۰-۹٠-٩]{0,18}(?:[.٫][0-9۰-۹٠-٩]{0,9})?$/.test(String(value).replace(/[,٬]/g, ''));
+}
+
+export function isAmountPaste(value) {
+  const raw = String(value).trim();
+  return /^(?:[0-9۰-۹٠-٩]{1,18}|[0-9۰-۹٠-٩]{1,3}(?:[,٬][0-9۰-۹٠-٩]{3}){1,5})(?:[.٫][0-9۰-۹٠-٩]{0,9})?$/.test(raw);
+}

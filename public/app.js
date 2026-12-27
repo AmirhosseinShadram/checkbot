@@ -1,4 +1,4 @@
-import { transferValidation, normalizeAmount, formatAmountEntry } from './transfer-validation.js';
+import { transferValidation, normalizeAmount, formatAmountEntry, isAmountDraft, isAmountPaste } from './transfer-validation.js';
 import { contactKey, normalizeDigits } from './contact-name.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
@@ -192,9 +192,31 @@ function node(tag, text, className) {
   return element;
 }
 
-function setupAmountFormatting(input) {
+function setupAmountFormatting(input, strict = false) {
+  let previous = { value: input.value, caret: input.value.length };
+  let controlledEdit = false;
+  function refreshControlledEdit() {
+    controlledEdit = true;
+    try { input.dispatchEvent(new Event('input', { bubbles: true })); }
+    finally { controlledEdit = false; }
+  }
+  function remember() {
+    if (isAmountDraft(input.value)) previous = { value: input.value, caret: input.selectionStart ?? input.value.length };
+  }
+  if (strict) {
+    input.addEventListener('focus', remember);
+    input.addEventListener('compositionend', () => input.dispatchEvent(new Event('input', { bubbles: true })));
+  }
   input.addEventListener('input', event => {
     if (event.isComposing) return;
+    const ordinaryEdit = event.inputType === 'insertText' || event.inputType?.startsWith('delete');
+    const invalidInsertedText = event.inputType === 'insertText' && event.data != null && !/^[0-9۰-۹٠-٩.٫]*$/.test(event.data);
+    if (strict && (!isAmountDraft(input.value) || invalidInsertedText
+        || (!controlledEdit && !ordinaryEdit && /[,٬]/.test(input.value) && !isAmountPaste(input.value)))) {
+      input.value = previous.value;
+      input.setSelectionRange(previous.caret, previous.caret);
+      return;
+    }
     if (event.inputType === 'insertFromPaste' && /[,٬]/.test(input.value)
         && /,/.test(normalizeAmount(input.value))) return;
     const formatted = formatAmountEntry(input.value, input.selectionStart ?? input.value.length);
@@ -202,15 +224,47 @@ function setupAmountFormatting(input) {
       input.value = formatted.value;
       input.setSelectionRange(formatted.caret, formatted.caret);
     }
+    if (strict) remember();
   });
   input.addEventListener('paste', event => {
     const pasted = event.clipboardData?.getData('text') ?? '';
+    if (strict) {
+      event.preventDefault();
+      remember();
+      // Reject the entire invalid paste rather than silently changing money.
+      const raw = pasted.trim().replace(/[,٬]/g, '');
+      const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+      if (!isAmountPaste(pasted) || !isAmountDraft(input.value.slice(0, start) + raw + input.value.slice(end))) {
+        notify('مبلغ نامعتبر است؛ فقط عدد و در صورت نیاز نقطه وارد کنید.');
+        return;
+      }
+      input.setRangeText(raw, start, end, 'end');
+      refreshControlledEdit();
+      return;
+    }
     if (/[,٬]/.test(pasted) && /,/.test(normalizeAmount(pasted))) {
       event.preventDefault();
       notify('جداکننده‌های مبلغ نامعتبر است؛ اعشار را با نقطه وارد کنید.');
     }
   });
+  if (strict) input.addEventListener('drop', event => {
+    const dropped = event.dataTransfer?.getData('text') ?? '';
+    if (!isAmountPaste(dropped) || dropped !== dropped.trim()) event.preventDefault();
+  });
   input.addEventListener('beforeinput', event => {
+    if (strict) {
+      remember();
+      if (event.inputType?.startsWith('insert') && event.data !== null && event.data !== undefined) {
+        const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+        const data = event.data;
+        const valid = event.inputType === 'insertFromDrop' || event.inputType === 'insertFromPaste'
+          ? isAmountPaste(data) : /^[0-9۰-۹٠-٩.٫]*$/.test(data);
+        if (!valid || !isAmountDraft(input.value.slice(0, start) + data + input.value.slice(end))) {
+          event.preventDefault();
+          return;
+        }
+      }
+    }
     if (event.inputType === 'insertText' && /^[,٬]$/.test(event.data ?? '')) {
       event.preventDefault();
       return;
@@ -220,11 +274,11 @@ function setupAmountFormatting(input) {
     if (event.inputType === 'deleteContentBackward' && /[,٬]/.test(input.value[start - 1] ?? '')) {
       event.preventDefault();
       input.setRangeText('', Math.max(0, start - 2), start, 'end');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      refreshControlledEdit();
     } else if (event.inputType === 'deleteContentForward' && /[,٬]/.test(input.value[start] ?? '')) {
       event.preventDefault();
       input.setRangeText('', start, start + 2, 'end');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      refreshControlledEdit();
     }
   });
 }
@@ -1417,6 +1471,12 @@ function renderDailyChecklist(entries) {
       name.dataset.checklistAction = 'name';
       name.addEventListener('click', () => openDailyRecipient(entry.name));
       row.append(toggle, name);
+      if (entry.completed && entry.completedBy) {
+        const actor = node('bdi', entry.completedBy, 'daily-checklist-actor');
+        actor.title = 'تیک زده توسط: ' + entry.completedBy;
+        actor.setAttribute('aria-label', actor.title);
+        row.append(actor);
+      }
       if (focusKey === entry.key) restoreFocus = focusType === 'toggle' ? toggle : name;
       return row;
     }));
@@ -2576,7 +2636,7 @@ const backupPartySuggestions = [...$('#backup-filters').querySelectorAll('[aria-
   .map(input => setupPartySuggestions(input, true));
 const dailyPartySuggestions = dailySearchFields.map(input => setupPartySuggestions(input, false, true));
 const receiptEditForm = $('#receipt-edit-form');
-setupAmountFormatting(transferForm.elements.amount);
+setupAmountFormatting(transferForm.elements.amount, desktopKeyboard && !useAmountKeypad);
 setupAmountKeypad(transferForm.elements.amount);
 setupAmountFormatting(receiptEditForm.elements.amount);
 setupAmountKeypad(receiptEditForm.elements.amount);

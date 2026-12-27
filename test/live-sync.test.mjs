@@ -69,13 +69,14 @@ test('live stream delivers committed shop-scoped ledger deltas and checklist tic
     const {result:[emptyEntry]}=await request('daily-checklist?day='+day,clerk);
     assert.equal(emptyEntry.key,'علی');
     await request('daily-checklist',admin,{day,key:emptyEntry.key,fingerprint:emptyEntry.fingerprint,completed:true});
-    assert.equal((await both('checklist')).entry.completed,true);
+    const firstTick=(await both('checklist')).entry;
+    assert.equal(firstTick.completed,true);assert.equal(firstTick.completedBy,'مدیر سامانه');
     const {result:receipt}=await request('transfers/'+id+'/receipts',clerk,{amount:'10'},'POST',201);
     change=await both('transfer');assert.equal(change.transfer.receipts[0].id,receipt.id);
     const {result:[entry]}=await request('daily-checklist?day='+day,admin);
-    assert.equal(entry.completed,false);assert.notEqual(entry.fingerprint,emptyEntry.fingerprint);
+    assert.equal(entry.completed,false);assert.equal(entry.completedBy,null);assert.notEqual(entry.fingerprint,emptyEntry.fingerprint);
     await request('daily-checklist',clerk,{day,key:entry.key,fingerprint:entry.fingerprint,completed:true});
-    const checklist=await both('checklist');assert.equal(checklist.day,day);assert.equal(checklist.entry.completed,true);
+    const checklist=await both('checklist');assert.equal(checklist.day,day);assert.equal(checklist.entry.completed,true);assert.equal(checklist.entry.completedBy,'clerk');
     assert.equal((await request('daily-checklist?day='+day,admin)).result[0].completed,true);
     await request('receipts/'+receipt.id,clerk,{amount:'15'},'PATCH');
     change=await both('transfer');assert.equal(change.transfer.receipts[0].amount,'15000000000');

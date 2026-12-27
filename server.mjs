@@ -113,7 +113,7 @@ try {
       shop_id INTEGER NOT NULL REFERENCES shops(id),
       day TEXT NOT NULL,
       recipient_key TEXT NOT NULL,
-      fingerprint TEXT NOT NULL,
+      fingerprint TEXT NOT NULL, completed_by TEXT,
       PRIMARY KEY (shop_id, day, recipient_key)
     );
     CREATE INDEX IF NOT EXISTS active_receipts_by_shop_date
@@ -124,6 +124,11 @@ try {
     CREATE INDEX IF NOT EXISTS recent_changes_alerts_by_shop ON recent_changes(shop_id, id DESC)
       WHERE action IN ('transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage');
   `);
+
+  // Existing ticks keep their state; the actor was not recorded before this release.
+  if (!all('PRAGMA table_info(daily_checklist)').some(column => column.name === 'completed_by')) {
+    db.exec('ALTER TABLE daily_checklist ADD COLUMN completed_by TEXT');
+  }
 
   if (!receiptColumns.includes('system_registered')) {
     db.exec(`
@@ -679,7 +684,7 @@ function dailyChecklist(user, day, change = null) {
         transfer.id, contactKey(transfer.sender), transfer.description, receipt.id, receipt.created,
         receipt.amount, String(excess),
       ]))),
-      completed: false,
+      completed: false, completedBy: null,
     }));
     const byKey = new Map(entries.map(entry => [entry.key, entry]));
     const midnight = Date.parse(day);
@@ -699,23 +704,35 @@ function dailyChecklist(user, day, change = null) {
     for (const [key, { name, records }] of emptyRecipients) {
       // A zero-receipt tick is invalidated as soon as the first receipt is
       // recorded. Receipt-backed ticks keep their existing fingerprint format.
-      const entry = { name, key, fingerprint: hash(JSON.stringify(['no-receipts', records])), completed: false };
+      const entry = { name, key, fingerprint: hash(JSON.stringify(['no-receipts', records])), completed: false, completedBy: null };
       entries.push(entry);
       byKey.set(key, entry);
     }
-    const saved = all('SELECT recipient_key, fingerprint FROM daily_checklist WHERE shop_id = ? AND day = ?', shop, day);
+    const saved = all('SELECT recipient_key, fingerprint, completed_by FROM daily_checklist WHERE shop_id = ? AND day = ?', shop, day);
     for (const row of saved) {
       const entry = byKey.get(row.recipient_key);
-      if (entry?.fingerprint === row.fingerprint) entry.completed = true;
+      if (entry?.fingerprint === row.fingerprint) {
+        entry.completed = true;
+        entry.completedBy = row.completed_by;
+      }
       else run('DELETE FROM daily_checklist WHERE shop_id = ? AND day = ? AND recipient_key = ?', shop, day, row.recipient_key);
     }
     if (change) {
       const entry = byKey.get(change.key);
       if (!entry || entry.fingerprint !== change.fingerprint) fail(409, 'جمع این شخص تغییر کرده است؛ جمع جدید را بررسی کنید.');
-      if (change.completed) run(`INSERT INTO daily_checklist(shop_id, day, recipient_key, fingerprint) VALUES (?, ?, ?, ?)
-        ON CONFLICT(shop_id, day, recipient_key) DO UPDATE SET fingerprint = excluded.fingerprint`, shop, day, entry.key, entry.fingerprint);
-      else run('DELETE FROM daily_checklist WHERE shop_id = ? AND day = ? AND recipient_key = ?', shop, day, entry.key);
-      entry.completed = change.completed;
+      if (change.completed) {
+        // A duplicate/stale click must not overwrite the actual first actor.
+        if (!entry.completed) {
+          run('INSERT INTO daily_checklist(shop_id, day, recipient_key, fingerprint, completed_by) VALUES (?, ?, ?, ?, ?)',
+            shop, day, entry.key, entry.fingerprint, user.name);
+          entry.completed = true;
+          entry.completedBy = user.name;
+        }
+      } else {
+        run('DELETE FROM daily_checklist WHERE shop_id = ? AND day = ? AND recipient_key = ?', shop, day, entry.key);
+        entry.completed = false;
+        entry.completedBy = null;
+      }
     }
     return entries.sort((a, b) => Number(a.completed) - Number(b.completed) || a.name.localeCompare(b.name, 'fa-IR'));
   });
