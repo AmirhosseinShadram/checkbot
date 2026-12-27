@@ -561,7 +561,9 @@ function showWorkspacePage(url, mode) {
       ? `[data-transfer="${position.transferId}"] .thread-link`
       : `[data-result-transfer="${position.transferId}"]` + (position.receiptId ? `[data-result-receipt="${position.receiptId}"]` : ''));
     if (position) {
-      if (path === '/reports') { const details = result?.closest('details'); if (details) details.open = true; }
+      if (path === '/reports') {
+        for (let details = result?.closest('details'); details; details = details.parentElement?.closest('details')) details.open = true;
+      }
       const top = result ? window.scrollY + result.getBoundingClientRect().top - position.offset : position.scrollY;
       window.scrollTo(0, top);
     } else if (savedScroll !== undefined) window.scrollTo(0, savedScroll);
@@ -1181,38 +1183,61 @@ async function loadRecentChanges(signal) {
   $('#changes-empty').hidden = rows.length > 0;
 }
 
-function dailyReceiptRow({ transfer, receipt, excess }, names) {
-  const link = node('a', undefined, 'daily-transfer daily-receipt-row');
-  link.href = '/?transfer=' + transfer.id;
-  link.dataset.resultTransfer = transfer.id;
-  link.dataset.resultReceipt = receipt.id;
-  link.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
-  link.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
-  link.title = ['باز کردن حواله', transfer.followup_pending && 'بلاتکلیف',
-    transfer.system_registered && 'ثبت‌شده در سیستم'].filter(Boolean).join(' — ');
+function groupDailyTransfers(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const { transfer, receipt } = row;
+    if (!groups.has(transfer.id)) groups.set(transfer.id, { transfer, rows: [], total: 0n });
+    const group = groups.get(transfer.id);
+    group.rows.push(row);
+    group.total += BigInt(receipt.amount);
+  }
+  return [...groups.values()];
+}
 
-  const info = node('div', undefined, 'daily-receipt-info');
-  const parties = names.sender && !names.recipient ? 'به ' + transfer.recipient
-    : names.recipient && !names.sender ? 'از ' + transfer.sender
-    : transfer.sender + ' به ' + transfer.recipient;
-  info.append(node('strong', parties));
-  if (!names.description && transfer.description?.trim()) {
-    info.append(node('span', 'اسم حساب: ' + transfer.description, 'daily-receipt-account'));
+function dailyTransferCard({ transfer, rows, total }, names) {
+  // Use the same full-transfer preview and card styles as search, without
+  // replacing transfer.receipts with the selected day's subset.
+  const card = node('article', undefined, 'backup-entry backup-screen-entry daily-transfer-card');
+  card.classList.toggle('is-system-registered', Boolean(transfer.system_registered));
+  card.classList.toggle('is-followup-pending', Boolean(transfer.followup_pending));
+  const date = node('time');
+  date.dateTime = transfer.created;
+  const created = new Date(transfer.created);
+  date.append(weekday.format(created) + ' ' + solarDate.format(created), ' · ', time.format(created));
+  const highlighted = { sender: Boolean(names.sender), recipient: Boolean(names.recipient), description: Boolean(names.description) };
+  const preview = transferPreview(transfer, { highlighted, timestamp: date, interactive: false });
+  preview.classList.add('backup-transfer-preview');
+  const open = node('a', undefined, 'backup-transfer-link');
+  open.dataset.resultTransfer = transfer.id;
+  open.href = '/?transfer=' + transfer.id;
+  open.append(preview);
+  card.append(open);
+
+  const details = node('details', undefined, 'report-receipts daily-transfer-receipts');
+  details.dataset.transferId = transfer.id;
+  const summary = node('summary', undefined, 'report-card-footer');
+  const subtotal = node('span', 'جمع این روز: ', 'daily-transfer-subtotal');
+  subtotal.append(node('bdi', money(total)), ' میلیون تومان');
+  const count = node('span', number.format(rows.length) + ' فیش این روز', 'report-receipt-count');
+  summary.append(subtotal, count);
+  const receipts = node('div', undefined, 'report-receipt-list');
+  for (const { receipt, excess } of rows) {
+    const entry = node('a', undefined, 'receipt daily-receipt-link');
+    entry.href = open.href;
+    entry.dataset.resultTransfer = transfer.id;
+    entry.dataset.resultReceipt = receipt.id;
+    entry.append(receiptMessage(receipt));
+    if (excess > 0n) {
+      const badge = node('span', 'اضافه‌واریز: ', 'balance-badge balance-excess daily-receipt-excess');
+      badge.append(node('bdi', tomanAmount(excess, { grouped: false })), ' تومان');
+      entry.append(badge);
+    }
+    receipts.append(entry);
   }
-  const clock = node('time', 'ساعت ' + time.format(new Date(receipt.created)));
-  clock.dateTime = receipt.created;
-  info.append(clock);
-  if (excess > 0n) {
-    const badge = node('span', 'اضافه‌واریز: ', 'balance-badge balance-excess daily-receipt-excess');
-    badge.append(node('bdi', tomanAmount(excess, { grouped: false })), ' تومان');
-    info.append(badge);
-  }
-  const amount = node('div', undefined, 'daily-receipt-amount');
-  amount.append(node('bdi', tomanAmount(receipt.amount, { grouped: false })));
-  const arrow = node('span', '‹', 'daily-receipt-arrow');
-  arrow.setAttribute('aria-hidden', 'true');
-  link.append(info, amount, arrow);
-  return link;
+  details.append(summary, receipts);
+  card.append(details);
+  return card;
 }
 
 function dailyRole({ names, rows, total, excess, count }, index) {
@@ -1250,17 +1275,16 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   excessTile.append(node('span', 'از جمع بالا، اضافه‌واریز امروز'), excessAmount);
   summary.append(paidTile, excessTile, meta);
   section.append(summary);
-  const listHeader = node('div', undefined, 'daily-list-heading');
-  listHeader.append(node('span', 'فیش‌های امروز'), node('span', 'مبلغ (تومان)'));
+  const groups = groupDailyTransfers(rows);
   const list = node('div', undefined, 'daily-group');
-  for (const row of rows) list.append(dailyReceiptRow(row, names));
+  for (const group of groups) list.append(dailyTransferCard(group, names));
   const expression = node('div', undefined, 'daily-expression');
   expression.dir = 'ltr';
   // Terms and total share the same exact million-toman unit.
   expression.textContent = dailyReceiptExpression(rows, total);
   const unitLabel = node('small', 'مبالغ به میلیون تومان');
   const details = node('details', undefined, 'daily-receipt-details');
-  details.append(node('summary', 'جزئیات فیش‌ها'), listHeader, list);
+  details.append(node('summary', 'جزئیات حواله‌ها (' + number.format(groups.length) + ')'), list);
   section.append(unitLabel, expression, details);
   return section;
 }

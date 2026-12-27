@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyReceipts, tomanAmount } from '../public/daily-receipts.js';
+import { dailyReceipts, tomanAmount, dailyReceiptExpression } from '../public/daily-receipts.js';
 
 const day = '2026-12-18';
 const filter = (field, query, exact = false) => ({ field, query, exact });
@@ -165,4 +165,53 @@ test('daily formula expresses each receipt and exact total in million tomans', a
   const rows = ['100000000000', '200000000000', '300000000000'].map(amount => ({ receipt: { amount } }));
   assert.equal(dailyReceiptExpression(rows, 600000000000n), '100 + 200 + 300 = 600');
   assert.equal(dailyReceiptExpression([{ receipt: { amount: '1000000001' } }], 1000000001n), '1.000000001 = 1.000000001');
+});
+
+test('daily transfer cards group by transfer ID, show only selected-day receipts, and keep whole-transfer balances', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function groupDailyTransfers(');
+  const end = source.indexOf('function dailyRole(', start);
+  const previews = [], renderedReceipts = [];
+  function node(tag, label, cls) {
+    return { tag, label, cls, children: [], dataset: {}, classList: { add() {}, toggle() {} },
+      append(...children) { this.children.push(...children); } };
+  }
+  const ctx = vm.createContext({
+    node, number: { format: String }, money: String, tomanAmount: String,
+    weekday: { format: () => 'Sunday' }, solarDate: { format: () => 'date' }, time: { format: () => 'time' },
+    transferPreview: (transfer, opts) => { previews.push({ transfer, opts }); return node('div'); },
+    receiptMessage: receipt => { renderedReceipts.push(receipt.id); return node('div'); },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const makeReceipt = (id, created, amount) => ({ id, created, amount });
+  const a = { id: 1, amount: '1000', created: '2026-12-17T10:00:00Z', sender: 'علی', recipient: 'رضا',
+    receipts: [makeReceipt(1, '2026-12-17T10:00:00Z', '100'), makeReceipt(2, '2026-12-18T10:00:00Z', '200'),
+      makeReceipt(4, '2026-12-18T12:00:00Z', '300'), makeReceipt(5, '2026-12-19T10:00:00Z', '400')] };
+  const b = { id: 2, amount: '200', created: '2026-12-18T10:00:00Z', sender: 'حسن', recipient: 'رضا',
+    receipts: [makeReceipt(3, '2026-12-18T11:00:00Z', '400')] };
+  const [daily] = dailyReceipts([a, b], [{ field: 'recipient', query: 'رضا', exact: true }], '2026-12-18');
+  const groups = ctx.groupDailyTransfers(daily.rows);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].transfer, a);
+  assert.equal(groups[0].total, 500n);
+  assert.equal(groups[1].total, 400n);
+  assert.equal(groups[0].total + groups[1].total, daily.total);
+  const card = ctx.dailyTransferCard(groups[0], daily.names);
+  assert.equal(card.cls, 'backup-entry backup-screen-entry daily-transfer-card');
+  assert.equal(previews[0].transfer, a);
+  assert.equal(previews[0].transfer.receipts.length, 4);
+  assert.equal(previews[0].opts.interactive, false);
+  assert.equal(previews[0].opts.highlighted.recipient, true);
+  assert.equal(card.children[0].href, '/?transfer=1');
+  const details = card.children[1];
+  assert.equal(details.tag, 'details');
+  assert.equal(details.children[0].children[1].label, '2 فیش این روز');
+  assert.deepEqual(renderedReceipts, [2, 4]);
+  assert.deepEqual(details.children[1].children.map(link => link.dataset.resultReceipt), [2, 4]);
+  assert.equal(a.receipts.length, 4);
+  ctx.dailyTransferCard(groups[1], daily.names);
+  assert.deepEqual(renderedReceipts, [2, 4, 3]);
+  assert.equal(dailyReceiptExpression(daily.rows, daily.total), '0.0000002 + 0.0000004 + 0.0000003 = 0.0000009');
 });

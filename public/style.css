@@ -989,7 +989,6 @@ a.menu-row::after {
 .daily-receipt-excess { justify-self: start; font-size: .7rem; }
 .daily-summary-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .daily-copy.outline { min-height: 40px; padding: 5px 12px; color: var(--highlight-text); font-size: .8125rem; }
-.daily-list-heading { display: flex; justify-content: space-between; gap: 8px; padding-inline: 3px 19px; margin-bottom: 6px; color: var(--muted); font-size: .75rem; }
 .daily-results { display: grid; gap: 12px; }
 .daily-results:not(:empty) { margin-top: 16px; }
 .daily-result-account { flex-basis: 100%; color: var(--muted); font-size: .8125rem; overflow-wrap: anywhere; }
@@ -1005,12 +1004,10 @@ a.menu-row::after {
 }
 .daily-transfer:hover { border-color: var(--highlight-line); }
 .daily-group { display: grid; gap: 7px; direction: rtl; }
-.daily-receipt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 10px; overflow-wrap: anywhere; }
-.daily-receipt-info { display: grid; flex: 1 1 90px; min-width: 0; gap: 3px; }
-.daily-receipt-info strong { font-size: .875rem; }
-.daily-receipt-info time, .daily-receipt-account { color: var(--muted); font-size: .75rem; }
-.daily-receipt-amount { min-width: 0; flex: 0 1 auto; margin-inline-start: auto; font-size: .9375rem; font-weight: 700; color: var(--amount); }
-.daily-receipt-arrow { color: var(--muted); font-size: 1.25rem; line-height: 1; }
+.daily-transfer-subtotal { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.daily-receipt-link { display: block; min-width: 0; max-width: 100%; color: inherit; text-decoration: none; }
+.daily-receipt-link:hover { border-color: var(--highlight-line); }
+.daily-receipt-link .daily-receipt-excess { display: inline-block; margin: 0 8px 6px; direction: rtl; }
 .reports-page { width: min(760px, calc(100% - 2 * var(--page-gutter))); }
 .report-filter {
   display: grid;
