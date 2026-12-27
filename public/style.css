@@ -505,15 +505,24 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   box-shadow: 0 7px 25px var(--shadow);
 }
 .add-transfer:hover, .primary:hover { background: #f9dfa9; }
-.ctrl-shortcut { font-size: .7rem; font-weight: 700; white-space: nowrap; }
-#new-contact .ctrl-shortcut { margin-inline-start: 5px; }
-.add-transfer:has(.add-transfer-shortcut:not([hidden])) {
-  width: 64px;
-  height: 64px;
-  align-content: center;
-  gap: 3px;
+.ctrl-shortcut {
+  display: inline-block;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 600 .75rem/1.2 "Segoe UI", sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
 }
-.add-transfer-shortcut { font-size: .65rem; }
+.add-transfer-shortcut {
+  position: fixed;
+  right: calc(max(var(--page-gutter), env(safe-area-inset-right, 0px)) + 62px);
+  bottom: calc(var(--bottom-nav) + 33px);
+}
+.contact-add-control { display: inline-flex; align-items: center; gap: 7px; }
 .back-control {
   display: flex;
   flex: none;
@@ -771,6 +780,7 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   background: var(--surface);
 }
 .receipt-form .form-error { grid-column: 1 / -1; }
+.receipt-form .receipt-description-shortcut:placeholder-shown { direction: rtl; text-align: right; }
 .amount-entry { display: grid; min-width: 0; gap: 7px; }
 .amount-controls > input { width: 100%; direction: ltr; text-align: right; }
 .amount-keypad {

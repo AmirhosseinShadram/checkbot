@@ -91,11 +91,15 @@ test('delete confirmation arrows choose cancel or confirm; Enter triggers only t
   assert.equal(cancels,1);assert.equal(confirms,1);
 });
 
-test('Ctrl hints are present at transfer, contact and receipt entry, with mobile placeholders preserved',()=>{
+test('Ctrl hints are separate keycaps and Tab is isolated in the RTL placeholder on desktop only',()=>{
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
-  assert.match(html,/id="new-transfer"[^>]*>[^\n]*class="ctrl-shortcut add-transfer-shortcut" hidden>کلید <bdi>Ctrl<\/bdi>/);
-  assert.match(html,/id="new-contact"[^>]*>[^\n]*class="ctrl-shortcut" hidden>کلید <bdi>Ctrl<\/bdi>/);
-  assert.match(source,/if \(desktopKeyboard\) \{\s*for \(const button of \[\$\('#new-transfer'\), \$\('#new-contact'\)\]\)/);
+  const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+  assert.match(html,/id="new-transfer"[^>]*>\+<\/button>\s*<kbd id="new-transfer-shortcut"[^>]*dir="ltr"[^>]*hidden>Ctrl<\/kbd>/);
+  assert.match(html,/<kbd id="new-contact-shortcut"[^>]*dir="ltr"[^>]*hidden>Ctrl<\/kbd><button id="new-contact"[^>]*>＋ افزودن مخاطب<\/button>/);
+  assert.match(source,/if \(desktopKeyboard\) \{\s*\$\('#new-transfer-shortcut'\)\.hidden = false;\s*\$\('#new-contact-shortcut'\)\.hidden = false;/);
   assert.match(source,/input\.placeholder = desktopKeyboard && !useAmountKeypad \? 'مبلغ فیش — کلید Ctrl' : 'مبلغ فیش \(مثلاً ۱۲۵\.۵۰۰\)'/);
-  assert.match(source,/description\.placeholder = desktopKeyboard \? 'توضیحات \(اختیاری\) — کلید Tab' : 'توضیحات \(اختیاری\)'/);
+  assert.ok(source.includes("description.placeholder = desktopKeyboard ? 'توضیحات (اختیاری) — کلید \\u2066Tab\\u2069' : 'توضیحات (اختیاری)'"));
+  assert.match(source,/if \(desktopKeyboard\) description\.classList\.add\('receipt-description-shortcut'\)/);
+  assert.match(css,/\.receipt-description-shortcut:placeholder-shown \{ direction: rtl; text-align: right; \}/);
+  assert.doesNotMatch(css,/\.add-transfer:has\(\.add-transfer-shortcut/);
 });

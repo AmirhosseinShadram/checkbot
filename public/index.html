@@ -130,7 +130,8 @@
           <button id="ledger-filter-clear" class="outline" type="button" hidden>پاک‌کردن فیلترها</button>
         </div>
       </details>
-      <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله"><span aria-hidden="true">+</span><span class="ctrl-shortcut add-transfer-shortcut" hidden>کلید <bdi>Ctrl</bdi></span></button>
+      <button id="new-transfer" class="add-transfer" type="button" aria-label="ثبت حواله" title="ثبت حواله">+</button>
+      <kbd id="new-transfer-shortcut" class="ctrl-shortcut add-transfer-shortcut" dir="ltr" aria-hidden="true" hidden>Ctrl</kbd>
     </main>
     <main id="followups" class="settings" aria-labelledby="followups-title" hidden>
       <a class="users-back back-control" href="/"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg><span dir="rtl">حواله‌ها</span></a>
@@ -140,7 +141,7 @@
     </main>
     <main id="contacts" class="settings" hidden>
       <a class="users-back back-control" href="/settings"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg><span dir="rtl">منو</span></a>
-      <header><h1>مخاطبین</h1><button id="new-contact" class="primary" type="button">＋ افزودن مخاطب <span class="ctrl-shortcut" hidden>کلید <bdi>Ctrl</bdi></span></button></header>
+      <header><h1>مخاطبین</h1><div class="contact-add-control"><kbd id="new-contact-shortcut" class="ctrl-shortcut" dir="ltr" aria-hidden="true" hidden>Ctrl</kbd><button id="new-contact" class="primary" type="button">＋ افزودن مخاطب</button></div></header>
       <input id="contact-search" class="contact-search" type="search" placeholder="جست‌وجوی نام مخاطب" aria-label="جست‌وجوی مخاطبین">
       <div id="contact-list" class="contact-list"></div>
     </main>

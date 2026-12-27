@@ -2382,7 +2382,8 @@ function createReceiptForm(transferId) {
   description.dir = 'auto';
   description.maxLength = 100;
   description.autocomplete = 'off';
-  description.placeholder = desktopKeyboard ? 'توضیحات (اختیاری) — کلید Tab' : 'توضیحات (اختیاری)';
+  description.placeholder = desktopKeyboard ? 'توضیحات (اختیاری) — کلید \u2066Tab\u2069' : 'توضیحات (اختیاری)';
+  if (desktopKeyboard) description.classList.add('receipt-description-shortcut');
   description.setAttribute('aria-label', 'توضیحات (اختیاری)');
   const amountEntry = node('div', undefined, 'amount-entry');
   const controls = node('div', undefined, 'amount-controls');
@@ -3392,9 +3393,8 @@ $('#back-to-ledger').addEventListener('click', () => {
   (row ?? $('#ledger-filter summary')).focus();
 });
 if (desktopKeyboard) {
-  for (const button of [$('#new-transfer'), $('#new-contact')]) {
-    button.querySelector('.ctrl-shortcut').hidden = false;
-  }
+  $('#new-transfer-shortcut').hidden = false;
+  $('#new-contact-shortcut').hidden = false;
   $('#new-transfer').title = 'ثبت حواله — کلید Ctrl';
   $('#new-contact').title = 'افزودن مخاطب — کلید Ctrl';
 }
