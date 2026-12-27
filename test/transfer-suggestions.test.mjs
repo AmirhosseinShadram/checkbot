@@ -14,7 +14,7 @@ function fixture({ desktopKeyboard = true, name = 'sender', otherForm = false, m
   let focused = name, submits = 0;
   const fields = Object.fromEntries(names.map(name => [name, { name, focus() { focused = name; } }]));
   const transferForm = { elements: fields, addEventListener(_, fn) { events.form = fn; },
-    requestSubmit() { submits++; }, querySelector() { return { disabled: false }; } };
+    requestSubmit() { submits++; }, querySelector() { return { disabled: false, focus() { focused = 'submit'; } }; } };
   const input = Object.assign(fields[name], {
     form: otherForm ? {} : transferForm, value: 'پن', dataset: {},
     getAttribute: key => attrs.get(key), setAttribute: (key, value) => attrs.set(key, value),
@@ -34,7 +34,7 @@ function fixture({ desktopKeyboard = true, name = 'sender', otherForm = false, m
   });
   vm.runInContext(extract('function setupPartySuggestions(', 'function closeTransferActions('), context);
   vm.runInContext(extract("transferForm.addEventListener('keydown'", 'let bareControl'), context);
-  context.setupPartySuggestions(input);
+  const suggestions = context.setupPartySuggestions(input);
   events.focus();
   function press(key, extra = {}) {
     const event = { key, target: input, defaultPrevented: false, stopped: false, ...extra,
@@ -43,7 +43,7 @@ function fixture({ desktopKeyboard = true, name = 'sender', otherForm = false, m
     if (!event.stopped && !otherForm) events.form(event);
     return event;
   }
-  return { input, list, attrs, press, focused: () => focused, submits: () => submits };
+  return { input, list, attrs, press, suggestions, type(value) { input.value = value; events.input(); }, focused: () => focused, submits: () => submits };
 }
 
 test('first Enter activates suggestions, arrows wrap, second Enter chooses and advances', () => {
@@ -74,20 +74,70 @@ test('recipient selection uses two Enters and submits only once', () => {
   assert.equal(f.submits(), 1);
 });
 
-test('arrows before Enter, Escape, and no-match Enter preserve field navigation', () => {
+test('both party fields navigate suggestions immediately, wrap and select with Enter', () => {
+  for (const name of ['sender', 'recipient']) {
+    const f = fixture({ name });
+    f.press('ArrowDown');
+    assert.equal(f.focused(), name);
+    assert.equal(f.attrs.get('aria-activedescendant'), 'suggestions-1');
+    assert.equal(f.list.children[0].attrs['aria-selected'], 'true');
+    f.press('ArrowUp');
+    assert.equal(f.attrs.get('aria-activedescendant'), 'suggestions-2');
+    assert.equal(f.list.children[0].attrs['aria-selected'], 'false');
+    f.suggestions.refresh();
+    assert.equal(f.attrs.get('aria-activedescendant'), 'suggestions-2');
+    f.press('Enter', { repeat: true });
+    assert.equal(f.input.value, 'پن');
+    f.press('Enter');
+    assert.equal(f.input.value, 'پناهی');
+    assert.equal(f.list.hidden, true);
+    assert.equal(f.submits(), name === 'recipient' ? 1 : 0);
+    if (name === 'sender') assert.equal(f.focused(), 'description');
+  }
   const f = fixture();
+  f.press('ArrowUp');
+  assert.equal(f.attrs.get('aria-activedescendant'), 'suggestions-2');
+});
+
+test('closed or empty lists preserve field navigation, Escape is not undone by refresh', () => {
+  const f = fixture();
+  f.press('Escape');
+  assert.equal(f.list.hidden, true);
+  assert.equal(f.input.value, 'پن');
+  f.suggestions.refresh();
+  assert.equal(f.list.hidden, true);
   f.press('ArrowDown');
   assert.equal(f.focused(), 'description');
   const g = fixture();
-  g.press('Enter');
   g.press('Escape');
-  assert.equal(g.list.hidden, true);
-  assert.equal(g.input.value, 'پن');
-  g.press('Enter');
-  assert.equal(g.focused(), 'description');
+  g.press('ArrowUp');
+  assert.equal(g.focused(), 'amount');
   const h = fixture({ matches: false });
-  h.press('Enter');
+  h.press('ArrowDown');
   assert.equal(h.focused(), 'description');
+  const i = fixture({ matches: false });
+  i.press('Enter');
+  assert.equal(i.focused(), 'description');
+  const j = fixture();
+  j.press('Escape');
+  j.type('پن');
+  j.press('ArrowDown');
+  assert.equal(j.attrs.get('aria-activedescendant'), 'suggestions-1');
+});
+
+test('Tab leaves an open party list without selecting or submitting', () => {
+  for (const name of ['sender', 'recipient']) {
+    const f = fixture({ name });
+    f.press('ArrowDown');
+    assert.equal(f.press('Tab').defaultPrevented, true);
+    assert.equal(f.focused(), name === 'sender' ? 'description' : 'submit');
+    assert.equal(f.input.value, 'پن');
+    assert.equal(f.submits(), 0);
+    assert.equal(f.list.hidden, true);
+  }
+  const f = fixture();
+  f.press('Escape');
+  assert.equal(f.press('Tab').defaultPrevented, false);
 });
 
 test('mobile taps and non-transfer suggestion keyboard behavior remain unchanged', () => {

@@ -2748,7 +2748,7 @@ function openTransferForm(transfer = null) {
   transferDialog.showModal();
   if (desktopKeyboard) {
     for (const name of ['sender', 'recipient']) {
-      transferForm.elements[name].title = 'برای ورود به پیشنهادها Enter و برای انتخاب از کلیدهای بالا و پایین استفاده کنید.';
+      transferForm.elements[name].title = 'با کلیدهای بالا و پایین بین پیشنهادها حرکت کنید و با Enter انتخاب کنید.';
     }
   }
   transferForm.elements.amount.focus();
@@ -2864,8 +2864,11 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
   const list = $('#' + input.getAttribute('aria-controls'));
   let matches = [];
   let active = -1;
+  let dismissed = false;
+  const transferKeyboard = desktopKeyboard && input.form === transferForm;
 
   function close() {
+    dismissed = true;
     list.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
@@ -2880,11 +2883,12 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
   }
 
   function refresh() {
-    if (document.activeElement !== input) return;
+    if (document.activeElement !== input || (transferKeyboard && dismissed)) return;
     if (!contactKey(input.value) || (input.form === dailySearchForm && input.dataset.selectedContact === input.value)) {
       close();
       return;
     }
+    const activeId = transferKeyboard && !list.hidden ? matches[active]?.id : undefined;
     matches = contactMatches(input.value, byCode);
     list.replaceChildren(...matches.map(contact => {
       const option = node('button', contact.name, 'party-option');
@@ -2902,13 +2906,21 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
     input.removeAttribute('aria-activedescendant');
     list.hidden = !matches.length;
     input.setAttribute('aria-expanded', String(matches.length > 0));
+    if (activeId !== undefined) {
+      const index = matches.findIndex(contact => contact.id === activeId);
+      if (index !== -1) setActive(index);
+    }
   }
 
   input.addEventListener('input', () => {
+    dismissed = false;
     if (input.dataset.selectedContact !== input.value) delete input.dataset.selectedContact;
     refresh();
   });
-  input.addEventListener('focus', refresh);
+  input.addEventListener('focus', () => {
+    dismissed = false;
+    refresh();
+  });
   input.addEventListener('blur', event => {
     if (event.relatedTarget && !list.contains(event.relatedTarget)) close();
   });
@@ -2929,15 +2941,22 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
   }
 
   input.addEventListener('keydown', event => {
-    const transferKeyboard = desktopKeyboard && input.form === transferForm;
     if (transferKeyboard && (event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey)) return;
-    // Keep field navigation until Enter activates the suggestions (Alt+arrows still work).
-    if (transferKeyboard && active === -1
-        && ['ArrowUp', 'ArrowDown'].includes(event.key) && !event.altKey) return;
-    if (event.key === 'ArrowDown' && list.hidden) refresh();
+    // When closed, plain arrows belong to the form; Alt+Down explicitly reopens suggestions.
+    if (event.key === 'ArrowDown' && list.hidden && (!transferKeyboard || event.altKey)) {
+      dismissed = false;
+      refresh();
+    }
     if (list.hidden) return;
     if (event.key === 'Tab') {
       close();
+      if (transferKeyboard && !event.altKey) {
+        event.preventDefault();
+        const index = transferEntryFields.indexOf(input.name);
+        const next = transferForm.elements[transferEntryFields[index + 1]]
+          || transferForm.querySelector('[type="submit"]');
+        next.focus();
+      }
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
