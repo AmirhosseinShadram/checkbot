@@ -117,6 +117,13 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await restore(Buffer.from('<html>backup</html>'), { cookie: admin, status: 400, scope: 'shop' });
     await restore(shopFile, { cookie: root, status: 400 });
 
+    const oldClerk = await (await request('/api/me', { cookie: clerk })).json();
+    await request('/api/users/' + oldClerk.id, { cookie: admin, method: 'DELETE', data: {} });
+    const newClerkPassword = 'new-clerk-backup-password';
+    await request('/api/users', { cookie: admin, data: { name: 'حسابدار جدید', username: 'clerk', password: newClerkPassword }, status: 201 });
+    const newClerk = await login('clerk', newClerkPassword);
+    const newClerkId = (await (await request('/api/me', { cookie: newClerk })).json()).id;
+    assert.notEqual(newClerkId, oldClerk.id);
     const { path, filename } = await (await request('/api/system-backup/export', {
       cookie: root, data: downloadRequest, status: 201,
     })).json();
@@ -126,6 +133,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const file = Buffer.from(await attachment.arrayBuffer());
     const snapshot = await decodeFullBackup(file, filePassword);
     assert.equal(snapshot.tables.sessions, undefined);
+    assert.equal(snapshot.tables.users.filter(user => user.username === 'clerk').length, 2);
     assert.equal(snapshot.tables.daily_checklist.length, 1);
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
@@ -181,6 +189,9 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/me', { cookie: admin, status: 401 });
     await request(path, { status: 404 });
     const signedIn = await login('admin', adminPassword);
+    await request('/api/login', { data: { username: 'clerk', password: adminPassword }, status: 401 });
+    const restoredClerk = await login('clerk', newClerkPassword);
+    assert.equal((await (await request('/api/me', { cookie: restoredClerk })).json()).id, newClerkId);
     assert.equal((await (await request(checkPath, { cookie: signedIn })).json())[0].completed, true);
     const contacts = await (await request('/api/contacts', { cookie: signedIn })).json();
     assert.deepEqual(contacts.map(contact => contact.name), ['مخاطب اصلی']);

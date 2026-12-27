@@ -408,6 +408,18 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(retained.amount, '126500000000');
     assert.equal(retained.receipts.length, 1);
     assert.equal(retained.receipts[0].amount, '125500000000');
+    const replacementPassword = 'replacement-test-password-2026';
+    const replacementAccount = { username: editedAccount.username, name: 'حسابدار جدید', password: replacementPassword };
+    await request('/api/users', { cookie: admin.cookie, data: replacementAccount, status: 201 });
+    await request('/api/users', { cookie: admin.cookie, data: replacementAccount, status: 409 });
+    const replacementSession = await request('/api/login', { data: replacementAccount });
+    assert.notEqual(replacementSession.body.id, accountant.body.id);
+    await request('/api/login', { data: { username: editedAccount.username, password: newPassword }, status: 401 });
+    await request('/api/me', { cookie: newSession.cookie, status: 401 });
+    const afterReuse = (await request(historicalPath, { cookie: replacementSession.cookie })).body;
+    assert.equal(afterReuse.author, editedAccount.name);
+    assert.equal(afterReuse.receipts[0].author, editedAccount.name);
+
     const archive = {
       version: 1,
       transfers: [{
