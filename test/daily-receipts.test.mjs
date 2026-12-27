@@ -215,3 +215,39 @@ test('daily transfer cards group by transfer ID, show only selected-day receipts
   assert.deepEqual(renderedReceipts, [2, 4, 3]);
   assert.equal(dailyReceiptExpression(daily.rows, daily.total), '0.0000002 + 0.0000004 + 0.0000003 = 0.0000009');
 });
+
+test('daily manual search matches only consecutive word prefixes, exact selections keep full identity', () => {
+  const created = '2026-12-18T10:00:00.000Z';
+  const names = ['سارا', 'بهار', 'ارسلان', 'محمد اردکانی', 'محمد (ارسلان)', 'محمدرضا اردکانی'];
+  const entries = names.map((name, i) => ({
+    id: i + 1, sender: name, recipient: name, description: name, amount: '1000000000',
+    receipts: [{ id: i + 1, created, amount: '1000000000' }],
+  }));
+  for (const field of ['sender', 'recipient', 'description']) {
+    const result = single(entries, field, 'ار');
+    assert.deepEqual(new Set(result.map(g => g.names[field])), new Set(names.slice(2)));
+    assert.equal(result.reduce((a,g)=>a+g.total,0n),4000000000n);
+    assert.deepEqual(single(entries, field, 'سارا', day, true).map(g=>g.names[field]), ['سارا']);
+    assert.deepEqual(single(entries, field, 'مح ار').map(g=>g.names[field]).sort(), names.slice(3).sort());
+    assert.equal(single(entries, field, '').length, names.length); // checklist uses an empty query
+  }
+  assert.deepEqual(dailyReceipts(entries,[filter('sender','ار'),filter('recipient','سارا',true)],day),[]);
+});
+
+test('daily suggestions use the same prefix search, while other contact searches keep substring and code matching', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const { contactKey, normalizeDigits, wordPrefixMatch } = await import('../public/contact-name.js');
+  const source = readFileSync(new URL('../public/app.js', import.meta.url),'utf8');
+  const contacts = [
+    {name:'سارا',accountingCode:'123'}, {name:'ارسلان'}, {name:'محمد اردکانی'},
+    {name:'علي‌كريمي'}, {name:'حساب ۱۲۳'}, {name:'بهار'},
+  ];
+  const ctx = vm.createContext({contacts,contactKey,normalizeDigits,wordPrefixMatch});
+  vm.runInContext(source.slice(source.indexOf('function contactByCode('),source.indexOf('function renderContactResults(')), ctx);
+  assert.deepEqual(ctx.contactMatches('ار',false,true).map(c=>c.name),['ارسلان','محمد اردکانی']);
+  assert.deepEqual(ctx.contactMatches('ار').map(c=>c.name),['سارا','ارسلان','محمد اردکانی','بهار']);
+  assert.equal(ctx.contactMatches('عل کر',false,true)[0].name,'علي‌كريمي');
+  assert.equal(ctx.contactMatches('123',false,true)[0].name,'حساب ۱۲۳');
+  assert.equal(ctx.contactMatches('۱۲۳',true)[0].name,'سارا');
+});

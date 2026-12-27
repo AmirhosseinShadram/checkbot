@@ -1,5 +1,5 @@
 import { transferValidation, normalizeAmount, formatAmountEntry, isAmountDraft, isAmountPaste } from './transfer-validation.js';
-import { contactKey, normalizeDigits } from './contact-name.js';
+import { contactKey, normalizeDigits, wordPrefixMatch } from './contact-name.js';
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
 import { dailyReceipts, tomanAmount, millionTomanAmount, dailyReceiptExpression } from './daily-receipts.js';
@@ -2609,15 +2609,19 @@ function contactByCode(search) {
   return /^\d+$/.test(code) ? contacts.find(contact => contact.accountingCode === code) : undefined;
 }
 
-function contactMatches(search, byCode = false) {
+function contactMatches(search, byCode = false, wordPrefixes = false) {
   const contact = byCode && contactByCode(search);
   if (contact) return [contact];
+  if (wordPrefixes) {
+    const query = contactKey(normalizeDigits(search));
+    return contacts.filter(contact => wordPrefixMatch(contactKey(normalizeDigits(contact.name)), query));
+  }
   const query = contactKey(search);
   return contacts.filter(contact => contactKey(contact.name).includes(query));
 }
 
-function renderContactResults(list, search, render, byCode = false) {
-  const results = contactMatches(search, byCode);
+function renderContactResults(list, search, render, byCode = false, wordPrefixes = false) {
+  const results = contactMatches(search, byCode, wordPrefixes);
   const empty = search.trim() ? 'مخاطبی پیدا نشد.' : 'هنوز مخاطبی ثبت نشده است.';
   list.replaceChildren(...(results.length ? results.map(render) : [node('p', empty, 'contact-empty')]));
 }
@@ -2702,7 +2706,7 @@ function renderContactPicker() {
       for (const suggestions of [...partySuggestions, ...dailyPartySuggestions]) suggestions.close();
     });
     return option;
-  });
+  }, false, contactPickerInput?.form === dailySearchForm);
 }
 
 async function openContactPicker(input) {
@@ -2962,7 +2966,7 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
       return;
     }
     const activeId = transferKeyboard && !list.hidden ? matches[active]?.id : undefined;
-    matches = contactMatches(input.value, byCode);
+    matches = contactMatches(input.value, byCode, input.form === dailySearchForm);
     list.replaceChildren(...matches.map(contact => {
       const option = node('button', contact.name, 'party-option');
       option.type = 'button';

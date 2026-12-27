@@ -1,4 +1,4 @@
-import { contactKey, normalizeDigits } from './contact-name.js';
+import { contactKey, normalizeDigits, wordPrefixMatch } from './contact-name.js';
 
 const dayKey = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' });
 const number = new Intl.NumberFormat('fa-IR');
@@ -15,7 +15,7 @@ export function dailyReceipts(transfers, filters, day) {
   for (const transfer of transfers) {
     const names = Object.fromEntries(filters.map(({ field }) => [field, transfer[field] ?? '']));
     const keys = filters.map(({ field }) => normalizedName(names[field]));
-    if (!filters.every(({ query, exact }, index) => exact ? keys[index] === query : keys[index].includes(query))) continue;
+    if (!filters.every(({ query, exact }, index) => exact ? keys[index] === query : wordPrefixMatch(keys[index], query))) continue;
     const key = JSON.stringify(keys);
     let group = groups.get(key);
     // Attribute excess to the receipt that crosses the transfer amount,
