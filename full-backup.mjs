@@ -17,7 +17,7 @@ export const fullBackupFileLimit = 30 * 1024 * 1024;
 // Parent tables precede child tables. Authentication sessions are deliberately omitted.
 const tableNames = [
   'shops', 'users', 'transfers', 'receipts', 'contacts', 'message_reactions',
-  'chat_messages', 'chat_reads', 'backup_aliases', 'transfer_followups', 'recent_changes',
+  'chat_messages', 'chat_reads', 'backup_aliases', 'transfer_followups', 'recent_changes', 'daily_checklist',
 ];
 
 function failure(status, message) {
@@ -87,8 +87,8 @@ export function replaceWithFullBackup(db, snapshot) {
   const previousRegistration = new Map(savedTransfers.filter(row => row && typeof row === 'object')
     .map(row => [row.id, row.system_registered === 1]));
   const plan = tableNames.map(table => {
-    // Backups before follow-ups were added have no rows for this table.
-    const savedRows = ['transfer_followups', 'recent_changes'].includes(table) && !Object.hasOwn(snapshot.tables, table) ? [] : snapshot.tables[table];
+    // Earlier backups omit newer optional tables.
+    const savedRows = ['transfer_followups', 'recent_changes', 'daily_checklist'].includes(table) && !Object.hasOwn(snapshot.tables, table) ? [] : snapshot.tables[table];
     let rows = table === 'transfer_followups' && Array.isArray(savedRows) ? savedRows.map(row => {
       if (!row || Array.isArray(row) || typeof row !== 'object') return row;
       return { added_at: null, pending: row.result === null ? 1 : 0, ...row };

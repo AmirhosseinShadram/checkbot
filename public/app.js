@@ -28,6 +28,10 @@ const desktopKeyboard = !useAmountKeypad || (matchMedia('(pointer: fine)').match
 let transfers = [];
 let dailyTransfers = [];
 let shownDay = '';
+let dailySelectedDay = '';
+let dailyChecklistSequence = 0;
+let dailyChecklistSaving = false;
+let dailyChecklistEntries = null;
 let contacts = [];
 let users = [];
 let selected = null;
@@ -411,6 +415,15 @@ function showLogin() {
   $('#ledger-filter').open = false;
   dailyTransfers = [];
   shownDay = '';
+  dailySelectedDay = '';
+  dailyChecklistSequence++;
+  dailyChecklistSaving = false;
+  dailyChecklistEntries = null;
+  $('#daily-checklist').open = false;
+  $('#daily-checklist-list').replaceChildren();
+  $('#daily-checklist-count').textContent = '';
+  $('#daily-checklist-status').hidden = true;
+  $('#daily-back-today').hidden = true;
   contacts = [];
   users = [];
   selected = null;
@@ -1221,7 +1234,7 @@ function dailyRole({ names, rows, total, excess, count }, index) {
   section.append(header);
 
   const summary = node('div', undefined, 'daily-summary');
-  summary.append(node('span', 'جمع فیش‌های امروز', 'daily-summary-label'));
+  summary.append(node('span', shownDay === dayKey.format(new Date()) ? 'جمع فیش‌های امروز' : 'جمع فیش‌های این روز', 'daily-summary-label'));
   const paidTile = node('div', undefined, 'daily-total');
   paidTile.append(node('bdi', tomanAmount(total)), node('span', 'تومان', 'daily-unit'));
   const meta = node('div', undefined, 'daily-summary-meta');
@@ -1268,21 +1281,142 @@ function renderDailyResults() {
   }
   const groups = dailyReceipts(dailyTransfers, filters, shownDay);
   if (!groups.length) {
-    output.replaceChildren(node('p', 'برای امروز فیشی مطابق جست‌وجو پیدا نشد.', 'contact-empty daily-result'));
+    output.replaceChildren(node('p', 'برای این روز فیشی مطابق جست‌وجو پیدا نشد.', 'contact-empty daily-result'));
     return;
   }
   output.replaceChildren(...groups.map(dailyRole));
 }
 
 function renderDaily(now = new Date()) {
-  shownDay = dayKey.format(now);
-  $('#daily-date').replaceChildren(pairedDates(now, dayLabel));
+  const today = dayKey.format(now);
+  const day = dailySelectedDay || today;
+  if (shownDay !== day) {
+    dailyChecklistSequence++;
+    dailyChecklistEntries = null;
+    $('#daily-checklist-list').replaceChildren();
+    $('#daily-checklist-count').textContent = '';
+    $('#daily-checklist-status').hidden = true;
+  }
+  shownDay = day;
+  const date = new Date(day + 'T12:00:00Z');
+  $('#daily-date').replaceChildren(pairedDates(date, dayLabel));
+  const field = $('#daily-checklist-date');
+  field.dataset.day = day;
+  field.querySelector('bdi').textContent = solarDate.format(date);
+  $('#daily-back-today').hidden = day === today;
   renderDailyResults();
 }
 
 async function loadDaily(signal) {
   dailyTransfers = await getPageData('transfers', signal);
   renderDaily();
+  if ($('#daily-checklist').open) refreshDailyChecklist();
+}
+
+function dailyChecklistStatus(message = '') {
+  const status = $('#daily-checklist-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function renderDailyChecklist(entries) {
+  const list = $('#daily-checklist-list');
+  const focused = document.activeElement;
+  const focusKey = focused?.dataset?.checklistKey;
+  const focusType = focused?.dataset?.checklistAction;
+  if (JSON.stringify(entries) !== JSON.stringify(dailyChecklistEntries)) {
+    dailyChecklistEntries = entries;
+    let restoreFocus;
+    list.replaceChildren(...entries.map(entry => {
+      const row = node('li', undefined, 'daily-checklist-row' + (entry.completed ? ' is-completed' : ''));
+      const toggle = node('button', undefined, 'daily-checklist-toggle');
+      toggle.type = 'button';
+      toggle.dataset.checklistKey = entry.key;
+      toggle.dataset.checklistAction = 'toggle';
+      toggle.setAttribute('aria-pressed', String(entry.completed));
+      toggle.setAttribute('aria-label', 'جمع ارسال شد: ' + entry.name);
+      const circle = node('span', entry.completed ? '✓' : '', 'daily-checklist-circle');
+      circle.setAttribute('aria-hidden', 'true');
+      toggle.append(circle);
+      toggle.addEventListener('click', () => saveDailyChecklist(entry));
+      const name = node('button', entry.name, 'daily-checklist-name');
+      name.type = 'button';
+      name.dir = 'auto';
+      name.dataset.checklistKey = entry.key;
+      name.dataset.checklistAction = 'name';
+      name.addEventListener('click', () => openDailyRecipient(entry.name));
+      row.append(toggle, name);
+      if (focusKey === entry.key) restoreFocus = focusType === 'toggle' ? toggle : name;
+      return row;
+    }));
+    restoreFocus?.focus({ preventScroll: true });
+  }
+  $('#daily-checklist-count').textContent = number.format(entries.filter(entry => entry.completed).length)
+    + ' از ' + number.format(entries.length) + ' نفر';
+  dailyChecklistStatus(entries.length ? '' : 'برای این روز طرف دومی با فیش ثبت‌شده وجود ندارد.');
+}
+
+async function refreshDailyChecklist() {
+  if (!shownDay || dailyChecklistSaving || !$('#daily-checklist').open) return;
+  const day = shownDay;
+  const sequence = ++dailyChecklistSequence;
+  if (!dailyChecklistEntries) dailyChecklistStatus('در حال دریافت لیست…');
+  try {
+    const entries = await getPageData('daily-checklist?day=' + encodeURIComponent(day));
+    if (sequence !== dailyChecklistSequence || day !== shownDay) return;
+    renderDailyChecklist(entries);
+  } catch (issue) {
+    if (sequence === dailyChecklistSequence && issue.name !== 'AbortError') dailyChecklistStatus(issue.message);
+  }
+}
+
+async function saveDailyChecklist(entry) {
+  if (dailyChecklistSaving || !shownDay) return;
+  const day = shownDay;
+  const generation = sessionGeneration;
+  dailyChecklistSaving = true;
+  dailyChecklistSequence++;
+  try {
+    const entries = await api('daily-checklist', { day, key: entry.key, fingerprint: entry.fingerprint, completed: !entry.completed });
+    if (day === shownDay && generation === sessionGeneration) renderDailyChecklist(entries);
+  } catch (issue) {
+    if (issue.name !== 'AbortError' && generation === sessionGeneration) notify(issue.message);
+  } finally {
+    if (generation === sessionGeneration) {
+      dailyChecklistSaving = false;
+      refreshDailyChecklist();
+    }
+  }
+}
+
+async function openDailyRecipient(name) {
+  const day = shownDay;
+  const generation = sessionGeneration;
+  $('#daily-checklist').open = false;
+  for (const input of dailySearchFields) {
+    input.value = input.name === 'recipient' ? name : '';
+    delete input.dataset.selectedContact;
+    if (input.name === 'recipient') input.dataset.selectedContact = name;
+  }
+  for (const suggestions of dailyPartySuggestions) suggestions.close();
+  $('#daily-results').replaceChildren(node('p', 'در حال دریافت جمع…', 'contact-empty daily-result'));
+  try {
+    await loadDaily();
+    if (generation === sessionGeneration && workspacePath === '/reports' && day === shownDay) {
+      $('#daily-results').scrollIntoView({ block: 'nearest' });
+    }
+  } catch (issue) {
+    if (issue.name !== 'AbortError' && generation === sessionGeneration && day === shownDay) {
+      $('#daily-results').replaceChildren(node('p', issue.message, 'contact-empty daily-result'));
+    }
+  }
+}
+
+function selectDailyChecklistDay(value) {
+  const today = dayKey.format(new Date());
+  dailySelectedDay = value && value < today ? value : '';
+  renderDaily();
+  loadDaily().catch(issue => { if (issue.name !== 'AbortError') notify(issue.message); });
 }
 
 async function loadReports(signal) {
@@ -2896,11 +3030,22 @@ userDialog.addEventListener('close', () => {
 for (const input of dailySearchFields) {
   input.addEventListener('input', () => {
     const now = new Date();
-    if (dayKey.format(now) !== shownDay) renderDaily(now);
+    if ((dailySelectedDay || dayKey.format(now)) !== shownDay) renderDaily(now);
     else renderDailyResults();
   });
 }
 dailySearchForm.addEventListener('submit', event => event.preventDefault());
+$('#daily-checklist').addEventListener('toggle', () => {
+  if ($('#daily-checklist').open && workspacePath === '/reports') refreshDailyChecklist();
+});
+$('#daily-checklist-refresh').addEventListener('click', refreshDailyChecklist);
+$('#daily-back-today').addEventListener('click', () => selectDailyChecklistDay(''));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && workspacePath === '/reports') refreshDailyChecklist();
+});
+setInterval(() => {
+  if (!document.hidden && workspacePath === '/reports') refreshDailyChecklist();
+}, 12000);
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
@@ -2912,6 +3057,7 @@ const reportCalendar = setupSolarCalendar({
   formatDay: date => solarDate.format(date),
   onChange: field => {
     if (field.closest('#backup')) backup.render();
+    else if (field.closest('#daily')) selectDailyChecklistDay(field.dataset.day);
     else filterReportDays();
   },
 });
@@ -2934,7 +3080,7 @@ window.addEventListener('pageshow', event => {
   if (event.persisted && workspacePath === '/reports') loadDaily().catch(error => notify(error.message));
 });
 setInterval(() => {
-  if (workspacePath === '/reports' && dayKey.format(new Date()) !== shownDay) {
+  if (workspacePath === '/reports' && !dailySelectedDay && dayKey.format(new Date()) !== shownDay) {
     renderDaily();
     loadDaily().catch(error => notify(error.message));
   }

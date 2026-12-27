@@ -350,6 +350,16 @@
     </main>
     <main id="daily" class="settings daily" hidden>
       <header><h1>جمع روز</h1><span id="daily-date" class="daily-date"></span></header>
+      <details id="daily-checklist" class="daily-checklist">
+        <summary><strong>چک‌لیست ارسال جمع</strong><span id="daily-checklist-count" class="daily-checklist-count"></span></summary>
+        <div class="daily-checklist-tools">
+          <button id="daily-checklist-date" class="outline" type="button" data-calendar-bound="تاریخ چک‌لیست" aria-haspopup="dialog"><bdi>انتخاب تاریخ</bdi></button>
+          <button id="daily-checklist-refresh" class="outline" type="button">به‌روزرسانی</button>
+        </div>
+        <p id="daily-checklist-status" class="daily-checklist-status" role="status" hidden></p>
+        <ul id="daily-checklist-list" class="daily-checklist-list" aria-label="طرف‌های دوم"></ul>
+      </details>
+      <button id="daily-back-today" class="outline daily-back-today" type="button" hidden>بازگشت به جمع امروز</button>
       <form id="daily-search-form" role="search" aria-label="جست‌وجو در جمع روز" autocomplete="off">
         <div class="party-field">
           <label>طرف اول (بستانکار)<input name="sender" type="search" dir="auto" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="daily-sender-suggestions"></label>

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contactKey, normalizeDigits } from './public/contact-name.js';
+import { dailyReceipts } from './public/daily-receipts.js';
 import { configureBackup, ensureRegistrationCheckpoints, restoreBackup, validateBackup } from './backup-store.mjs';
 import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
 import { migrateShops } from './shop-schema.mjs';
@@ -108,6 +109,15 @@ try {
       actor TEXT NOT NULL, action TEXT NOT NULL, transfer_id INTEGER NOT NULL,
       subject TEXT NOT NULL, amount TEXT, detail TEXT NOT NULL, created TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS daily_checklist (
+      shop_id INTEGER NOT NULL REFERENCES shops(id),
+      day TEXT NOT NULL,
+      recipient_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      PRIMARY KEY (shop_id, day, recipient_key)
+    );
+    CREATE INDEX IF NOT EXISTS active_receipts_by_shop_date
+      ON receipts(shop_id, created) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS recent_changes_by_shop ON recent_changes(shop_id, id DESC);
     CREATE INDEX IF NOT EXISTS recent_changes_alerts_by_shop ON recent_changes(shop_id, id DESC)
       WHERE action IN ('transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage');
@@ -621,6 +631,72 @@ function transferRows(user, onlyFollowed = false, transferId = null) {
   return transfers;
 }
 
+const checklistDayFormat = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' });
+function checklistDay(value) {
+  const today = checklistDayFormat.format(new Date());
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)
+      || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value
+      || value > today) fail(400, 'تاریخ چک‌لیست نامعتبر است.');
+  return value;
+}
+
+function checklistTransfers(shop, day) {
+  // A broad UTC window includes all Tehran receipts for the selected day,
+  // even historical daylight-saving offsets. dailyReceipts applies the exact day.
+  const midnight = Date.parse(day);
+  const lower = new Date(midnight - 86400000).toISOString();
+  const upper = new Date(midnight + 86400000).toISOString();
+  const transfers = new Map();
+  for (const row of all(`
+    SELECT t.id, t.sender, t.recipient, t.description, t.amount,
+      r.id AS receipt_id, r.created AS receipt_created, r.amount AS receipt_amount
+    FROM receipts r JOIN transfers t ON t.id = r.transfer_id AND t.shop_id = r.shop_id
+    WHERE r.shop_id = ? AND r.deleted_at IS NULL AND t.deleted_at IS NULL AND r.created < ?
+      AND r.transfer_id IN (SELECT transfer_id FROM receipts WHERE shop_id = ?
+        AND deleted_at IS NULL AND created >= ? AND created < ?)
+    ORDER BY t.id DESC, r.id`, shop, upper, shop, lower, upper)) {
+    if (!transfers.has(row.id)) transfers.set(row.id, {
+      id: row.id, sender: row.sender, recipient: row.recipient, description: row.description,
+      amount: row.amount, receipts: [],
+    });
+    transfers.get(row.id).receipts.push({ id: row.receipt_id, created: row.receipt_created, amount: row.receipt_amount });
+  }
+  return [...transfers.values()];
+}
+
+function dailyChecklist(user, day, change = null) {
+  const shop = user.shop_id;
+  // Match exactly the same daily receipt groups and Tehran day as the report.
+  return transaction(() => {
+    const groups = dailyReceipts(checklistTransfers(shop, day), [{ field: 'recipient', query: '', exact: false }], day);
+    const entries = groups.filter(group => contactKey(normalizeDigits(group.names.recipient))).map(group => ({
+      name: group.names.recipient,
+      key: contactKey(normalizeDigits(group.names.recipient)),
+      fingerprint: hash(JSON.stringify(group.rows.map(({ transfer, receipt, excess }) => [
+        transfer.id, contactKey(transfer.sender), transfer.description, receipt.id, receipt.created,
+        receipt.amount, String(excess),
+      ]))),
+      completed: false,
+    }));
+    const byKey = new Map(entries.map(entry => [entry.key, entry]));
+    const saved = all('SELECT recipient_key, fingerprint FROM daily_checklist WHERE shop_id = ? AND day = ?', shop, day);
+    for (const row of saved) {
+      const entry = byKey.get(row.recipient_key);
+      if (entry?.fingerprint === row.fingerprint) entry.completed = true;
+      else run('DELETE FROM daily_checklist WHERE shop_id = ? AND day = ? AND recipient_key = ?', shop, day, row.recipient_key);
+    }
+    if (change) {
+      const entry = byKey.get(change.key);
+      if (!entry || entry.fingerprint !== change.fingerprint) fail(409, 'جمع این شخص تغییر کرده است؛ جمع جدید را بررسی کنید.');
+      if (change.completed) run(`INSERT INTO daily_checklist(shop_id, day, recipient_key, fingerprint) VALUES (?, ?, ?, ?)
+        ON CONFLICT(shop_id, day, recipient_key) DO UPDATE SET fingerprint = excluded.fingerprint`, shop, day, entry.key, entry.fingerprint);
+      else run('DELETE FROM daily_checklist WHERE shop_id = ? AND day = ? AND recipient_key = ?', shop, day, entry.key);
+      entry.completed = change.completed;
+    }
+    return entries.sort((a, b) => Number(a.completed) - Number(b.completed) || a.name.localeCompare(b.name, 'fa-IR'));
+  });
+}
+
 function followupRows(user) {
   return transaction(() => {
     const transfers = new Map(transferRows(user, true).map(transfer => [transfer.id, transfer]));
@@ -900,6 +976,16 @@ async function route(request, response, path) {
   }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
+  if (path === '/api/daily-checklist') {
+    if (method === 'GET') return dailyChecklist(user, checklistDay(new URL(request.url, 'http://localhost').searchParams.get('day')));
+    if (method === 'POST') {
+      const data = await authorizedBody();
+      if (!data || typeof data.key !== 'string' || !data.key || data.key.length > 250
+          || typeof data.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(data.fingerprint)
+          || typeof data.completed !== 'boolean') fail(400, 'وضعیت چک‌لیست نامعتبر است.');
+      return dailyChecklist(user, checklistDay(data.day), data);
+    }
+  }
   if (method === 'GET' && path === '/api/recent-changes') {
     return all(`SELECT c.id, c.actor, c.action, c.transfer_id, c.subject, c.amount, c.detail, c.created,
       EXISTS(SELECT 1 FROM transfers t WHERE t.id = c.transfer_id AND t.shop_id = c.shop_id AND t.deleted_at IS NULL) AS available

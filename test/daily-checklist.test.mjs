@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+test('daily checklist deduplicates recipients, shares ticks per shop/day and resets stale sums', { timeout: 15000 }, async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'checkbot-checklist-'));
+  const dbPath = join(folder, 'data.sqlite');
+  const password = 'checklist-test-password';
+  const server = spawn(process.execPath, ['server.mjs'], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', CHECKBOT_DB: dbPath,
+      CHECKBOT_ADMIN_USER: 'admin', CHECKBOT_ADMIN_PASSWORD: password,
+      CHECKBOT_SUPERADMIN_USER: 'superadmin', CHECKBOT_SUPERADMIN_PASSWORD: password },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = once(server, 'exit');
+  try {
+    const port = await Promise.race([
+      once(server.stdout, 'data').then(([output]) => String(output).match(/127\.0\.0\.1:(\d+)/)?.[1]),
+      exited.then(([code]) => { throw Error('Server exited: ' + code); }),
+    ]);
+    const base = 'http://127.0.0.1:' + port;
+    async function request(path, cookie, { data, method = data === undefined ? 'GET' : 'POST', status = 200 } = {}) {
+      const response = await fetch(base + '/api/' + path, { method,
+        headers: { ...(cookie ? { Cookie: cookie } : {}), ...(data !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        body: JSON.stringify(data) });
+      assert.equal(response.status, status, method + ' ' + path);
+      return { result: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+    }
+    const login = async username => (await request('login', null, { data: { username, password } })).cookie;
+    const admin = await login('admin');
+    const root = await login('superadmin');
+    await request('users', admin, { data: { username: 'clerk', password, name: 'clerk' }, status: 201 });
+    const clerk = await login('clerk');
+    await request('shops', root, { data: { username: 'other', password, name: 'other', shopName: 'other shop' }, status: 201 });
+    const other = await login('other');
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tehran', dateStyle: 'short' }).format(new Date());
+    const yesterday = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+    const list = async (cookie, date = day) => (await request('daily-checklist?day=' + date, cookie)).result;
+    const mark = async (cookie, entry, date = day, completed = true, status = 200) =>
+      (await request('daily-checklist', cookie, { data: { day: date, key: entry.key, fingerprint: entry.fingerprint, completed }, status })).result;
+    const transfer = async (cookie, recipient, withReceipt = true) => {
+      const { result: { id } } = await request('transfers', cookie, { data: { sender: 'فقط طرف اول', recipient, amount: '100' }, status: 201 });
+      if (!withReceipt) return { id };
+      const { result: receipt } = await request('transfers/' + id + '/receipts', cookie, { data: { amount: '10' }, status: 201 });
+      return { id, receipt: receipt.id };
+    };
+    const first = await transfer(admin, 'علي كريمي');
+    await transfer(clerk, 'علی کریمی');
+    await transfer(admin, 'علی کریمی پور');
+    await transfer(admin, 'بدون فیش', false);
+    const historic = await transfer(admin, 'علی کریمی');
+    // Simulate older receipt timestamps without affecting the current day's totals.
+    const db = new DatabaseSync(dbPath);
+    db.prepare('UPDATE receipts SET created = ? WHERE id = ?').run(yesterday + 'T12:00:00.000Z', historic.receipt);
+    db.close();
+    await transfer(other, 'علی کریمی');
+    await request('daily-checklist?day=' + day, root, { status: 403 });
+    await request('daily-checklist?day=' + day, null, { status: 401 });
+    await request('daily-checklist?day=2026-02-31', admin, { status: 400 });
+    const rows = await list(admin);
+    assert.deepEqual(rows.map(row => row.key).sort(), ['علی کریمی', 'علی کریمی پور'].sort());
+    assert.ok(rows.every(row => !row.completed));
+    const key = 'علی کریمی';
+    const find = rows => rows.find(row => row.key === key);
+    const previous = find(rows);
+    await mark(admin, previous);
+    const shared = await list(clerk);
+    assert.equal(find(shared).completed, true);
+    assert.equal(shared.at(-1).key, key);
+    assert.equal(find(await list(other)).completed, false);
+    assert.equal(find(await list(admin, yesterday)).completed, false);
+    await mark(clerk, find(await list(admin, yesterday)), yesterday);
+    await request('receipts/' + first.receipt, clerk, { method: 'PATCH', data: { amount: '12' } });
+    await mark(clerk, previous, day, true, 409);
+    const updated = find(await list(admin));
+    assert.equal(updated.completed, false);
+    assert.notEqual(updated.fingerprint, previous.fingerprint);
+    assert.equal(find(await list(admin, yesterday)).completed, true);
+    await mark(admin, updated);
+    await mark(clerk, find(await list(clerk)), day, false);
+    assert.equal(find(await list(admin)).completed, false);
+    const second = await transfer(admin, 'علی کریمی');
+    await mark(admin, find(await list(admin)));
+    await request('receipts/' + second.receipt, clerk, { method: 'DELETE', data: {} });
+    assert.equal(find(await list(admin)).completed, false);
+  } finally {
+    server.kill();
+    await exited;
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('checklist UI ignores a stale polling response after a tick is saved', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function refreshDailyChecklist()');
+  const end = source.indexOf('async function openDailyRecipient(', start);
+  const responses = [];
+  const rendered = [];
+  const entry = { key: 'رضا', fingerprint: 'old', completed: false };
+  const ctx = vm.createContext({
+    shownDay: '2026-12-27', sessionGeneration: 1, dailyChecklistSaving: false, dailyChecklistSequence: 0,
+    dailyChecklistEntries: [entry],
+    $: () => ({ open: true }), dailyChecklistStatus: () => {}, notify: () => {},
+    getPageData: () => new Promise(resolve => responses.push(resolve)),
+    api: async (_, data) => [{ ...entry, completed: data.completed }],
+    renderDailyChecklist: entries => rendered.push(entries),
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  const old = ctx.refreshDailyChecklist();
+  await ctx.saveDailyChecklist(entry);
+  responses[0]([entry]);
+  await old;
+  assert.equal(rendered.length, 1);
+  assert.equal(rendered[0][0].completed, true);
+  responses[1]([{ ...entry, completed: true }]);
+});
+
+test('opening a recipient clears other filters and uses an exact name match', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function openDailyRecipient(');
+  const end = source.indexOf('function selectDailyChecklistDay(', start);
+  const fields = ['sender', 'description', 'recipient'].map(name => ({ name, value: 'old', dataset: { selectedContact: 'old' } }));
+  const checklist = { open: true };
+  let loaded = 0, scrolled = 0;
+  const output = { replaceChildren() {}, scrollIntoView() { scrolled++; } };
+  const ctx = vm.createContext({
+    shownDay: '2026-12-26', sessionGeneration: 1, workspacePath: '/reports',
+    $: selector => selector === '#daily-checklist' ? checklist : output,
+    dailySearchFields: fields, dailyPartySuggestions: [], node: () => ({}),
+    loadDaily: async () => { loaded++; },
+  });
+  vm.runInContext(source.slice(start, end), ctx);
+  await ctx.openDailyRecipient('رضا');
+  assert.equal(checklist.open, false);
+  assert.deepEqual(fields.map(field => field.value), ['', '', 'رضا']);
+  assert.deepEqual(fields.map(field => field.dataset.selectedContact), [undefined, undefined, 'رضا']);
+  assert.equal(loaded, 1);
+  assert.equal(scrolled, 1);
+});

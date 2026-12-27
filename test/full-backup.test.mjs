@@ -63,6 +63,10 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/transfers/' + transfer.id + '/receipts', {
       cookie: admin, data: { amount: '40', trackingCode: '00042' }, status: 201,
     });
+    const checkDay = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' }).format(new Date());
+    const checkPath = '/api/daily-checklist?day=' + checkDay;
+    const [entry] = await (await request(checkPath, { cookie: admin })).json();
+    await request('/api/daily-checklist', { cookie: admin, data: { day: checkDay, key: entry.key, fingerprint: entry.fingerprint, completed: true } });
     await request('/api/transfers/' + transfer.id + '/system-registration', { cookie: admin, method: 'PATCH', data: { registered: true } });
     const followup = await (await request('/api/follow-ups', {
       cookie: admin, data: { transferId: transfer.id, note: 'گرفتن تأیید' },
@@ -122,6 +126,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const file = Buffer.from(await attachment.arrayBuffer());
     const snapshot = await decodeFullBackup(file, filePassword);
     assert.equal(snapshot.tables.sessions, undefined);
+    assert.equal(snapshot.tables.daily_checklist.length, 1);
     assert.equal(snapshot.tables.receipts[0].tracking_code, '00042');
     assert.equal(snapshot.tables.transfers.find(row => row.id === transfer.id).system_registered, 1);
     assert.equal(snapshot.tables.receipts[0].system_registered, 1);
@@ -141,6 +146,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
     delete legacy.tables.recent_changes;
+    delete legacy.tables.daily_checklist;
     for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
     for (const receipt of legacy.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
     const legacyFile = await encodeFullBackup(legacy, filePassword);
@@ -175,6 +181,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/me', { cookie: admin, status: 401 });
     await request(path, { status: 404 });
     const signedIn = await login('admin', adminPassword);
+    assert.equal((await (await request(checkPath, { cookie: signedIn })).json())[0].completed, true);
     const contacts = await (await request('/api/contacts', { cookie: signedIn })).json();
     assert.deepEqual(contacts.map(contact => contact.name), ['مخاطب اصلی']);
     const transfers = await (await request('/api/transfers', { cookie: signedIn })).json();

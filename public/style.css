@@ -911,6 +911,43 @@ a.menu-row::after {
   color: var(--muted);
   font-size: 0.75rem;
 }
+.daily-checklist {
+  margin-bottom: 12px;
+  border: 1px solid var(--highlight-line);
+  border-radius: 12px;
+  background: var(--bubble);
+}
+.daily-checklist > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 48px; padding: 10px 12px; cursor: pointer; color: var(--highlight-text);
+}
+.daily-checklist > summary strong { flex: 1; }
+.daily-checklist > summary::after { content: '⌄'; font-size: 1.1rem; line-height: 1; }
+.daily-checklist[open] > summary::after { transform: rotate(180deg); }
+.daily-checklist-count { color: var(--muted); font-size: .8125rem; }
+.daily-checklist-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px 8px; }
+.daily-checklist-tools .outline { flex: 1; min-height: 40px; }
+.daily-checklist-status { padding: 6px 12px 10px; color: var(--muted); }
+.daily-checklist-list { margin: 0; padding: 0; list-style: none; }
+.daily-checklist-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: 4px; padding: 3px 8px; border-top: 1px solid var(--line);
+}
+.daily-checklist-toggle {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  border: 0; background: transparent; color: var(--excess-text);
+}
+.daily-checklist-circle {
+  display: grid; place-items: center; width: 25px; height: 25px;
+  border: 2px solid var(--muted); border-radius: 50%; font-weight: 700;
+}
+.daily-checklist-toggle[aria-pressed="true"] .daily-checklist-circle { border-color: var(--registered-line); background: var(--excess-bg); }
+.daily-checklist-name {
+  text-align: start; color: inherit; background: transparent; border: 0;
+  padding: 10px 6px; min-height: 44px; font-size: 1rem; overflow-wrap: anywhere;
+}
+.daily-checklist-row.is-completed .daily-checklist-name { color: var(--muted); }
+.daily-back-today { margin-bottom: 10px; width: 100%; }
 #daily-search-form { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 #daily-search-form label { min-width: 0; gap: 4px; font-size: .875rem; font-weight: 600; }
 #daily-search-form input { width: 100%; min-height: 44px; font-size: max(1rem, 16px); font-weight: 400; }
