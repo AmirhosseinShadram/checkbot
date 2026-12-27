@@ -133,6 +133,7 @@ export function telegramDownloadBridge() {
 }
 
 export function createBackup({
+  mergeLiveTransfers,
   readTransfers, contactNameByCode, transferPreview, receiptMessage, datedEntries,
   node, money, number, dayKey, solarDate, time, weekday,
 }) {
@@ -473,6 +474,10 @@ export function createBackup({
       transfers = await readTransfers(signal);
       loaded = true;
       render();
+    },
+    applyLiveTransfers(updates) {
+      const merged = mergeLiveTransfers(transfers, updates);
+      if (merged !== transfers) { transfers = merged; render(); }
     },
     render,
     clear,

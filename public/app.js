@@ -27,6 +27,7 @@ const desktopKeyboard = !useAmountKeypad || (matchMedia('(pointer: fine)').match
   && !(/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 let transfers = [];
 let dailyTransfers = [];
+let reportTransfers = [];
 let shownDay = '';
 let dailySelectedDay = '';
 let checklistSelectedDay = '';
@@ -52,6 +53,17 @@ let workspaceUser = null;
 let workspacePath = null;
 let navigation = null;
 let detailRefreshSequence = 0;
+let liveSource = null;
+let liveConnected = false;
+let liveTimer;
+let liveRefresh = null;
+let liveBusy = 0;
+let liveInteractionVersion = 0;
+let liveDraftWarning = null;
+let liveReset = false;
+let liveChecklist = null;
+const liveTransfers = new Map();
+const liveKinds = new Set();
 
 const workspace = $('#workspace');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -140,6 +152,12 @@ function notify(message) {
 }
 
 async function api(path, data, method = 'POST', signal) {
+  liveBusy++;
+  try { return await apiRequest(path, data, method, signal); }
+  finally { liveBusy--; scheduleLiveUpdates(); }
+}
+
+async function apiRequest(path, data, method = 'POST', signal) {
   const generation = sessionGeneration;
   const options = data === undefined ? {} : data instanceof FormData
     ? { method, body: data }
@@ -395,6 +413,7 @@ function bindForm(form, save, refresh) {
 }
 
 function showLogin() {
+  stopLiveSync();
   sessionGeneration++;
   navigation?.abort();
   navigation = null;
@@ -417,6 +436,7 @@ function showLogin() {
   ledgerFilters.clear();
   $('#ledger-filter').open = false;
   dailyTransfers = [];
+  reportTransfers = [];
   shownDay = '';
   dailySelectedDay = '';
   checklistSelectedDay = '';
@@ -479,6 +499,7 @@ async function showWorkspace(user) {
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
   await navigateWorkspace(new URL(location.href), 'initial');
+  startLiveSync();
 }
 
 function loadWorkspacePage(url, signal) {
@@ -582,6 +603,12 @@ function showWorkspacePage(url, mode) {
 }
 
 async function navigateWorkspace(url, mode, resultPosition = null) {
+  liveRefresh?.abort();
+  if (liveTransfers.size || liveKinds.size || liveChecklist) liveReset = true;
+  liveTransfers.clear();
+  liveKinds.clear();
+  liveChecklist = null;
+  liveDraftWarning = null;
   navigation?.abort();
   const controller = new AbortController();
   navigation = controller;
@@ -599,6 +626,7 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
     showWorkspacePage(url, mode);
   } finally {
     if (navigation === controller) navigation = null;
+    scheduleLiveUpdates();
   }
 }
 
@@ -1297,7 +1325,7 @@ function dailyRole({ names, rows, total, excess, count }, index) {
 const dailySearchForm = $('#daily-search-form');
 const dailySearchFields = [...dailySearchForm.querySelectorAll('input[type="search"]')];
 
-function renderDailyResults() {
+function renderDailyResults(preserveOpen = false) {
   const output = $('#daily-results');
   const filters = dailySearchFields.map(input => ({
     field: input.name,
@@ -1313,20 +1341,32 @@ function renderDailyResults() {
     output.replaceChildren(node('p', 'برای این روز فیشی مطابق جست‌وجو پیدا نشد.', 'contact-empty daily-result'));
     return;
   }
-  output.replaceChildren(...groups.map(dailyRole));
+  const opened = new Map((preserveOpen ? [...output.querySelectorAll('.daily-role')] : []).map(section => [
+    section.querySelector('h2')?.textContent,
+    { group: Boolean(section.querySelector('.daily-receipt-details')?.open),
+      transfers: new Set([...section.querySelectorAll('.daily-transfer-receipts[open]')].map(details => details.dataset.transferId)) },
+  ]));
+  const results = groups.map(dailyRole);
+  for (const section of results) {
+    const saved = opened.get(section.querySelector('h2')?.textContent);
+    if (!saved) continue;
+    section.querySelector('.daily-receipt-details').open = saved.group;
+    for (const details of section.querySelectorAll('.daily-transfer-receipts')) details.open = saved.transfers.has(details.dataset.transferId);
+  }
+  output.replaceChildren(...results);
 }
 
-function renderDaily(now = new Date()) {
+function renderDaily(now = new Date(), preserveOpen = false) {
   const today = dayKey.format(now);
   shownDay = dailySelectedDay || today;
   $('#daily-date').replaceChildren(pairedDates(new Date(shownDay + 'T12:00:00Z'), dayLabel));
   $('#daily-back-today').hidden = shownDay === today;
-  renderDailyResults();
+  renderDailyResults(preserveOpen);
 }
 
-async function loadDaily(signal) {
+async function loadDaily(signal, preserveOpen = false) {
   dailyTransfers = await getPageData('transfers', signal);
-  renderDaily();
+  renderDaily(new Date(), preserveOpen);
 }
 
 function renderChecklistDate(now = new Date()) {
@@ -1452,7 +1492,11 @@ function selectDailyChecklistDay(value) {
 }
 
 async function loadReports(signal) {
-  const entries = await getPageData('transfers', signal);
+  reportTransfers = await getPageData('transfers', signal);
+  renderReports(reportTransfers);
+}
+
+function renderReports(entries) {
   const report = $('#report-days');
   const days = new Map();
   for (const entry of entries) {
@@ -1480,7 +1524,11 @@ async function loadReports(signal) {
 }
 
 async function loadReportDay(day, signal) {
-  const entries = await getPageData('transfers', signal);
+  reportTransfers = await getPageData('transfers', signal);
+  renderReportDay(day, reportTransfers);
+}
+
+function renderReportDay(day, entries) {
   const list = $('#report-day-results');
   const openReceipts = new Set([...list.querySelectorAll('.report-receipts[open]')].map(group => group.dataset.transferId));
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(day ?? '') ? new Date(day + 'T12:00:00Z') : null;
@@ -3097,17 +3145,261 @@ $('#daily-back-today').addEventListener('click', () => {
   renderDaily();
   loadDaily().catch(issue => { if (issue.name !== 'AbortError') notify(issue.message); });
 });
+// Apply one latest snapshot per changed transfer. Identical own-write echoes
+// are ignored; deleted transfers cannot survive a delta or a reconnect.
+function mergeLiveTransfers(current, updates) {
+  const byId = new Map(current.map(transfer => [transfer.id, transfer]));
+  let changed = false;
+  for (const [id, transfer] of updates) {
+    if (!transfer) { changed = byId.delete(id) || changed; continue; }
+    if (JSON.stringify(byId.get(id)) === JSON.stringify(transfer)) continue;
+    byId.set(id, transfer);
+    changed = true;
+  }
+  return changed ? [...byId.values()].sort((a, b) => b.id - a.id) : current;
+}
+
+function stopLiveSync() {
+  liveSource?.close();
+  liveSource = null;
+  liveConnected = false;
+  liveRefresh?.abort();
+  clearTimeout(liveTimer);
+  liveTimer = undefined;
+  liveReset = false;
+  liveChecklist = null;
+  liveDraftWarning = null;
+  liveTransfers.clear();
+  liveKinds.clear();
+}
+
+function queueLiveReset() {
+  if (!workspaceUser || workspaceUser.role === 'superadmin') return;
+  liveReset = true;
+  scheduleLiveUpdates();
+}
+
+function startLiveSync() {
+  if (!workspaceUser || workspaceUser.role === 'superadmin' || document.hidden || liveSource || !window.EventSource) return;
+  const source = new EventSource('/api/events');
+  liveSource = source;
+  source.addEventListener('ready', () => {
+    if (liveSource !== source) return;
+    liveConnected = true;
+    queueLiveReset(); // Initial handshake and reconnect recover missed changes.
+  });
+  source.addEventListener('error', () => {
+    if (liveSource !== source) return;
+    liveConnected = false;
+    if (source.readyState === EventSource.CLOSED) {
+      source.close();
+      liveSource = null;
+      // EventSource does not reconnect on some non-200 responses.
+      setTimeout(startLiveSync, 10000);
+    }
+  });
+  source.addEventListener('revoked', () => {
+    if (liveSource === source) showLogin();
+  });
+  source.addEventListener('message', event => {
+    if (liveSource !== source || !workspaceUser) return;
+    let message;
+    try { message = JSON.parse(event.data); } catch { queueLiveReset(); return; }
+    if (navigation || liveReset || message.kind === 'reset') { queueLiveReset(); return; }
+    if (message.kind === 'transfer' && Number.isSafeInteger(message.id)) {
+      liveTransfers.set(message.id, message.transfer);
+      // A newer transfer can invalidate a previously received checklist tick.
+      liveChecklist = null;
+      if (liveTransfers.size > 200) { liveTransfers.clear(); queueLiveReset(); return; }
+    } else if (message.kind === 'checklist' && message.day === checklistShownDay && message.entry?.key) {
+      if (liveChecklist?.day !== message.day) liveChecklist = { day: message.day, changes: new Map() };
+      liveChecklist.changes.set(message.entry.key, message.entry);
+    } else if (['users', 'contacts'].includes(message.kind)) liveKinds.add(message.kind);
+    scheduleLiveUpdates();
+  });
+}
+
+function scheduleLiveUpdates() {
+  if (liveTimer !== undefined || liveRefresh || !workspaceUser || document.hidden
+      || !(liveReset || liveTransfers.size || liveKinds.size || liveChecklist)) return;
+  liveTimer = setTimeout(() => {
+    liveTimer = undefined;
+    flushLiveUpdates().catch(issue => { console.warn('Live update deferred:', issue); liveRefresh = null; queueLiveReset(); });
+  }, 250);
+}
+
+for (const type of ['pointerdown', 'wheel', 'touchmove', 'keydown', 'input']) {
+  document.addEventListener(type, () => { liveInteractionVersion++; }, { passive: true, capture: true });
+}
+
+function liveEditingBlocked() {
+  if (document.querySelector('dialog[open]') || menuRow || press) return true;
+  if ((liveReset || liveKinds.has('contacts')) && document.activeElement?.getAttribute('aria-expanded') === 'true'
+      && document.activeElement?.getAttribute('role') === 'combobox') return true;
+  if (workspacePath !== '/' || selected === null) return false;
+  // Do not move the receipt layout while the native mobile keyboard is active.
+  if (mobileReceiptView.matches && (nativeReceiptFieldFocused() || receiptDetail.classList.contains('receipt-text-editing'))) return true;
+  const draft = $('#conversation .receipt-form');
+  // Keep a draft intact if a reset or another user removes its transfer.
+  const hasDraft = [...(draft?.querySelectorAll('input, textarea') ?? [])]
+    .some(field => field.type !== 'hidden' && field.value.trim());
+  if (hasDraft && liveTransfers.has(selected) && !liveTransfers.get(selected)) {
+    if (liveDraftWarning !== selected) {
+      liveDraftWarning = selected;
+      notify('این حواله حذف شده است؛ متن در حال ورود را قبل از ترک صفحه کپی کنید.');
+    }
+    return true;
+  }
+  return Boolean(draft?.querySelector('button[type="submit"]:disabled'));
+}
+
+function liveScrollAnchor() {
+  if (workspacePath === '/list') return { y: window.scrollY };
+  const selectors = '[data-receipt], [data-transfer], [data-result-transfer], [data-checklist-key], .report-day[data-day]';
+  const visible = [...workspace.querySelectorAll(selectors)].find(row => {
+    const rect = row.getBoundingClientRect();
+    return rect.bottom > 72 && rect.top < window.innerHeight && rect.width > 0;
+  });
+  const attributes = visible && ['data-receipt', 'data-transfer', 'data-result-transfer', 'data-result-receipt', 'data-checklist-key', 'data-checklist-action', 'data-day']
+    .filter(name => visible.hasAttribute(name)).map(name => '[' + name + '="' + CSS.escape(visible.getAttribute(name)) + '"]');
+  return { selector: attributes?.join(''), offset: visible?.getBoundingClientRect().top, y: window.scrollY };
+}
+
+function restoreLiveScroll(anchor) {
+  const row = anchor.selector && [...workspace.querySelectorAll(anchor.selector)].find(item => item.getBoundingClientRect().width > 0);
+  if (row) {
+    const delta = row.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+  } else if (Math.abs(window.scrollY - anchor.y) > 1) window.scrollTo(0, anchor.y);
+}
+
+async function flushLiveUpdates() {
+  if (!workspaceUser || document.hidden || liveRefresh) return;
+  if (navigation || liveBusy || dailyChecklistSaving || liveEditingBlocked()) { scheduleLiveUpdates(); return; }
+  const path = workspacePath;
+  const generation = sessionGeneration;
+  const controller = new AbortController();
+  liveRefresh = controller;
+  const { signal } = controller;
+  const updates = new Map(liveTransfers);
+  const kinds = new Set(liveKinds);
+  const checklist = liveChecklist;
+  const reset = liveReset || kinds.has('users');
+  liveTransfers.clear(); liveKinds.clear(); liveChecklist = null; liveReset = false;
+  const interaction = liveInteractionVersion;
+  const anchor = liveScrollAnchor();
+  const receiptAnchor = path === '/' && selected !== null ? receiptSelectionAnchor() : null;
+  try {
+    if (!path) return;
+    if (reset) {
+      // Only the active view is recovered. Never navigate, reset filters or dialogs.
+      if (path === '/') {
+        const snapshot = await getPageData('transfers', signal);
+        if (liveEditingBlocked() || (selected !== null && !snapshot.some(transfer => transfer.id === selected)
+            && [...($('#conversation .receipt-form')?.querySelectorAll('input, textarea') ?? [])].some(field => field.type !== 'hidden' && field.value.trim()))) {
+          if (selected !== null && !snapshot.some(transfer => transfer.id === selected)) liveTransfers.set(selected, null);
+          else liveReset = true;
+          return;
+        }
+        transfers = snapshot;
+        ++detailRefreshSequence;
+        renderList();
+        if (selected !== null) renderDetail();
+      } else if (path === '/reports') await loadDaily(signal, true);
+      else if (path === '/backup') await backup.load(signal);
+      else if (path === '/list') await refreshDailyChecklist(signal);
+      else if (path === '/section-5') await loadReports(signal);
+      else if (path === '/section-5/day') await loadReportDay(new URL(location.href).searchParams.get('date'), signal);
+      else if (path === '/follow-ups') await loadFollowups(signal);
+      else if (path === '/changes') await loadRecentChanges(signal);
+      else if (path === '/users' && workspaceUser.role === 'admin') await loadUsers(signal);
+      if (['/', '/backup', '/reports', '/contacts'].includes(path)) await loadContacts(signal);
+    } else {
+      if (updates.size) {
+        if (path === '/') {
+          const previous = transfers;
+          const before = previous.find(transfer => transfer.id === selected);
+          transfers = mergeLiveTransfers(previous, updates);
+          if (previous !== transfers) {
+            ++detailRefreshSequence;
+            renderList();
+            const after = transfers.find(transfer => transfer.id === selected);
+            if (before !== after && selected !== null) renderDetail();
+          }
+        } else if (path === '/reports') {
+          const merged = mergeLiveTransfers(dailyTransfers, updates);
+          if (merged !== dailyTransfers) { dailyTransfers = merged; renderDailyResults(true); }
+        } else if (path === '/backup') backup.applyLiveTransfers(updates);
+        else if (path === '/section-5' || path === '/section-5/day') {
+          const merged = mergeLiveTransfers(reportTransfers, updates);
+          if (merged !== reportTransfers) {
+            reportTransfers = merged;
+            if (path === '/section-5') renderReports(merged);
+            else renderReportDay(new URL(location.href).searchParams.get('date'), merged);
+          }
+        } else if (path === '/follow-ups') await loadFollowups(signal);
+        else if (path === '/changes') await loadRecentChanges(signal);
+      }
+      if (path === '/list') {
+        if (checklist && checklist.day === checklistShownDay && !updates.size) {
+          if (dailyChecklistEntries && [...checklist.changes].every(([key, entry]) =>
+              dailyChecklistEntries.some(current => current.key === key && current.fingerprint === entry.fingerprint))) {
+            ++dailyChecklistSequence;
+            const merged = dailyChecklistEntries.map(entry => checklist.changes.get(entry.key) ?? entry);
+            merged.sort((a, b) => Number(a.completed) - Number(b.completed) || a.name.localeCompare(b.name, 'fa-IR'));
+            renderDailyChecklist(merged);
+          } else await refreshDailyChecklist(signal);
+        } else if (updates.size) await refreshDailyChecklist(signal);
+      }
+      if (kinds.has('contacts') && ['/', '/reports', '/backup', '/contacts'].includes(path)) await loadContacts(signal);
+      if (kinds.has('users') && path === '/users' && workspaceUser.role === 'admin') await loadUsers(signal);
+    }
+    signal.throwIfAborted();
+    if (generation !== sessionGeneration || path !== workspacePath) return;
+    if (path === '/' && selected !== null && !transfers.some(transfer => transfer.id === selected)) {
+      selected = null;
+      const url = new URL(location.href); url.searchParams.delete('transfer');
+      history.replaceState(history.state, '', url);
+      notify('این حواله توسط کاربر دیگری حذف شده است.');
+    }
+    if (interaction === liveInteractionVersion) {
+      if (receiptAnchor) restoreReceiptSelectionAnchor(receiptAnchor);
+      else restoreLiveScroll(anchor);
+    }
+  } catch (issue) {
+    if (issue.name !== 'AbortError' && issue.status !== 401 && generation === sessionGeneration) {
+      // Retrying on a timer avoids tight loops during a network failure.
+      setTimeout(queueLiveReset, 5000);
+    }
+  } finally {
+    if (liveRefresh === controller) liveRefresh = null;
+    scheduleLiveUpdates();
+  }
+}
+
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && workspacePath === '/list') refreshDailyChecklist();
+  if (document.hidden) {
+    liveSource?.close();
+    liveSource = null;
+    liveConnected = false;
+    liveRefresh?.abort();
+  } else {
+    startLiveSync();
+    queueLiveReset();
+  }
 });
 setInterval(() => {
-  if (!document.hidden && workspacePath === '/list') refreshDailyChecklist();
+  if (document.hidden || !workspaceUser || workspaceUser.role === 'superadmin') return;
+  if (workspacePath === '/list' && (!liveConnected || (!checklistSelectedDay && dayKey.format(new Date()) !== checklistShownDay))) queueLiveReset();
 }, 12000);
+setInterval(() => {
+  if (!document.hidden && !liveConnected && workspaceUser && workspaceUser.role !== 'superadmin' && workspacePath !== '/list') queueLiveReset();
+}, 30000);
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
   contactNameByCode: value => contactByCode(value)?.name,
   transferPreview, receiptMessage, datedEntries,
-  node, money, number, dayKey, solarDate, time, weekday,
+  node, money, number, dayKey, solarDate, time, weekday, mergeLiveTransfers,
 });
 const reportCalendar = setupSolarCalendar({
   todayKey: () => dayKey.format(new Date()),
@@ -3134,8 +3426,7 @@ $('#backup-clear').addEventListener('click', () => {
   $('#backup-date-from').focus();
 });
 window.addEventListener('pageshow', event => {
-  if (event.persisted && workspacePath === '/reports') loadDaily().catch(error => notify(error.message));
-  if (event.persisted && workspacePath === '/list') refreshDailyChecklist();
+  if (event.persisted) { startLiveSync(); queueLiveReset(); }
 });
 setInterval(() => {
   if (workspacePath === '/reports' && !dailySelectedDay && dayKey.format(new Date()) !== shownDay) {
@@ -3159,10 +3450,11 @@ for (const button of document.querySelectorAll('dialog .close')) {
   button.addEventListener('click', () => button.closest('dialog').close());
 }
 async function logout() {
+  stopLiveSync();
   try {
     await api('logout', {});
     location.replace('/');
-  } catch (error) { notify(error.message); }
+  } catch (error) { notify(error.message); startLiveSync(); }
 }
 $('#logout').addEventListener('click', logout);
 $('#shop-logout').addEventListener('click', logout);

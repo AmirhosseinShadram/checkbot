@@ -889,12 +889,144 @@ async function handleBackupFile(request, response, session, { full, restoring })
   }
 }
 
+// One authenticated, bounded stream per client; events are emitted only after
+// successful writes. A reconnect always requests a fresh view, not a replay.
+const liveStreams = new Map();
+const liveChecklistCache = new Map();
+const liveStreamLimit = 2000;
+let liveStreamCount = 0;
+
+function invalidateLiveChecklist(shop) {
+  if (shop === undefined) liveChecklistCache.clear();
+  else for (const key of liveChecklistCache.keys()) if (key.startsWith(shop + ':')) liveChecklistCache.delete(key);
+}
+
+function cachedChecklist(user, day) {
+  if (!liveStreams.get(user.shop_id)?.size) return dailyChecklist(user, day);
+  const key = user.shop_id + ':' + day;
+  const cached = liveChecklistCache.get(key);
+  if (cached && cached.until > Date.now()) return cached.entries;
+  const entries = dailyChecklist(user, day);
+  if (liveChecklistCache.size >= 256) liveChecklistCache.delete(liveChecklistCache.keys().next().value);
+  liveChecklistCache.set(key, { entries, until: Date.now() + 1000 });
+  return entries;
+}
+
+function endLiveStream(client, revoked = false) {
+  if (client.response.destroyed || client.response.writableEnded) return;
+  if (revoked) client.response.write('event: revoked\ndata: {}\n\n');
+  client.response.end();
+}
+
+function liveAuthorized(client) {
+  try {
+    const current = requireSession(client.session);
+    if (current.shop_id === client.shop) return true;
+  } catch (issue) { if (issue.status !== 401) console.error(issue); }
+  endLiveStream(client, true);
+  return false;
+}
+
+function writeLive(client, frame) {
+  if (client.response.destroyed || client.response.writableEnded) return;
+  if (client.response.writableLength + Buffer.byteLength(frame) > 1024 * 1024) {
+    client.response.destroy(); // Slow consumers reconnect and refresh.
+    return;
+  }
+  client.response.write(frame);
+}
+
+function openLiveStream(response, user, session) {
+  if (user.shop_id === null) fail(403, 'دسترسی به مغازه لازم است.');
+  const shop = user.shop_id;
+  const clients = liveStreams.get(shop) || new Set();
+  if (liveStreamCount >= liveStreamLimit || [...clients].filter(client => client.session === session).length >= 8) {
+    fail(503, 'تعداد اتصال‌ها زیاد است. دوباره تلاش کنید.');
+  }
+  const client = { shop, session, response };
+  liveStreams.set(shop, clients);
+  clients.add(client);
+  liveStreamCount++;
+  response.on('close', () => {
+    if (clients.delete(client)) liveStreamCount--;
+    if (!clients.size && liveStreams.get(shop) === clients) liveStreams.delete(shop);
+  });
+  response.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform',
+    'X-Accel-Buffering': 'no',
+  });
+  response.flushHeaders();
+  writeLive(client, 'retry: 5000\nevent: ready\ndata: {}\n\n');
+}
+
+function broadcastLive(shop, event) {
+  const clients = liveStreams.get(shop);
+  if (!clients?.size) return;
+  const frame = 'data: ' + JSON.stringify(event) + '\n\n';
+  for (const client of clients) if (liveAuthorized(client)) writeLive(client, frame);
+}
+
+setInterval(() => {
+  for (const clients of liveStreams.values()) for (const client of clients) {
+    if (liveAuthorized(client)) writeLive(client, ': ping\n\n');
+  }
+}, 25000).unref();
+
+function publishLiveMutation(request, path, result) {
+  if (!['POST', 'PATCH', 'DELETE'].includes(request.method) || !request.liveUser) return;
+  const user = request.liveUser;
+  const shop = user.shop_id;
+  if (path === '/api/system-backup/restore') {
+    invalidateLiveChecklist();
+    for (const clients of liveStreams.values()) for (const client of clients) endLiveStream(client, true);
+    return;
+  }
+  if (path === '/api/logout') {
+    for (const client of liveStreams.get(shop) || []) if (client.session === request.liveSession) endLiveStream(client, true);
+    return;
+  }
+  const managed = path.match(/^\/api\/shops\/(\d+)\/(?:admin|accountants)(?:\/\d+)?$/);
+  if (managed) { broadcastLive(Number(managed[1]), { kind: 'users' }); return; }
+  if (shop === null) return;
+  if (path === '/api/daily-checklist') {
+    invalidateLiveChecklist(shop);
+    const day = request.liveData?.day;
+    const entry = result.find(item => item.key === request.liveData?.key);
+    if (entry) broadcastLive(shop, { kind: 'checklist', day, entry });
+    return;
+  }
+  if (/^\/api\/contacts(?:\/\d+)?$/.test(path)) {
+    broadcastLive(shop, { kind: 'contacts' }); return;
+  }
+  if (/^\/api\/users(?:\/\d+(?:\/password)?)?$/.test(path)) {
+    broadcastLive(shop, { kind: 'users' }); return;
+  }
+  if (['/api/backup/import', '/api/shop-backup/restore'].includes(path)) {
+    invalidateLiveChecklist(shop); broadcastLive(shop, { kind: 'reset' }); return;
+  }
+  const transferPath = path.match(/^\/api\/transfers\/(\d+)(?:\/system-registration|\/receipts(?:\/delete)?)?$/);
+  const receiptsPath = path.match(/^\/api\/receipts\/(\d+)$/);
+  const followupPath = /^\/api\/follow-ups(?:\/\d+)?$/.test(path);
+  const transferId = path === '/api/transfers' ? result?.id
+    : transferPath ? Number(transferPath[1])
+    : receiptsPath ? request.liveTransferId
+    : path === '/api/reactions' ? request.liveData?.id
+    : followupPath ? (request.liveData?.transferId || request.liveTransferId) : null;
+  if (!transferId) return;
+  invalidateLiveChecklist(shop);
+  if (!liveStreams.get(shop)?.size) return;
+  const transfer = transferRows(user, false, transferId)[0] || null;
+  broadcastLive(shop, { kind: 'transfer', id: transferId, transfer });
+}
+
 async function route(request, response, path) {
   const method = request.method;
   if (method === 'POST' && path === '/api/login') return login(await body(request), request.socket.remoteAddress, response);
   const token = request.headers.cookie?.match(/(?:^|;\s*)checkbot=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = token && hash(token);
   const user = requireSession(session);
+  request.liveUser = user;
+  request.liveSession = session;
   const opening = method === 'GET' && path === '/api/me';
   const shouldRenew = opening || user.session_expires !== persistentSession
     || user.cookie_refreshed_at <= Date.now() - cookieRefreshInterval;
@@ -905,7 +1037,12 @@ async function route(request, response, path) {
     const data = await body(request, limit);
     // Session access can be revoked while the request body is still arriving.
     requireSession(session);
+    request.liveData = data;
     return data;
+  }
+  if (method === 'GET' && path === '/api/events') {
+    openLiveStream(response, user, session);
+    return;
   }
   if (method === 'GET' && path === '/api/me') {
     const { id, role, name, shop_name } = user;
@@ -976,8 +1113,14 @@ async function route(request, response, path) {
   }
   if (user.shop_id === null) fail(403, 'دسترسی به دفتر مغازه فقط برای اعضای همان مغازه است.');
   const shop = user.shop_id;
+  if (['PATCH', 'DELETE'].includes(method)) {
+    const receipt = path.match(/^\/api\/receipts\/(\d+)$/);
+    const followup = path.match(/^\/api\/follow-ups\/(\d+)$/);
+    if (receipt) request.liveTransferId = get('SELECT transfer_id FROM receipts WHERE id = ? AND shop_id = ?', Number(receipt[1]), shop)?.transfer_id;
+    if (followup) request.liveTransferId = get('SELECT f.transfer_id FROM transfer_followups f JOIN transfers t ON t.id = f.transfer_id WHERE f.id = ? AND t.shop_id = ?', Number(followup[1]), shop)?.transfer_id;
+  }
   if (path === '/api/daily-checklist') {
-    if (method === 'GET') return dailyChecklist(user, checklistDay(new URL(request.url, 'http://localhost').searchParams.get('day')));
+    if (method === 'GET') return cachedChecklist(user, checklistDay(new URL(request.url, 'http://localhost').searchParams.get('day')));
     if (method === 'POST') {
       const data = await authorizedBody();
       if (!data || typeof data.key !== 'string' || !data.key || data.key.length > 250
@@ -1340,7 +1483,16 @@ createServer(async (request, response) => {
       return;
     }
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
-    response.end(JSON.stringify(await route(request, response, path)));
+    const result = await route(request, response, path);
+    if (path === '/api/events' && response.headersSent) return;
+    // A delivery failure must never turn a committed write into an API error.
+    try { publishLiveMutation(request, path, result); }
+    catch (issue) {
+      console.error('Live synchronization failed:', issue);
+      invalidateLiveChecklist();
+      for (const clients of liveStreams.values()) for (const client of clients) client.response.destroy();
+    }
+    response.end(JSON.stringify(result));
   } catch (error) {
     if (!error.status) console.error(error);
     response.statusCode = error.status || 500;
