@@ -29,7 +29,7 @@
   <div id="workspace" hidden>
     <nav class="workspace-nav" aria-label="بخش‌های چک‌بات">
       <a class="brand nav-brand" href="/"><span class="mark" aria-hidden="true">✓</span><strong>چک‌بات</strong></a>
-      <ul class="nav-links">
+      <ul id="shop-nav-links" class="nav-links">
         <li><a href="/">
           <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M3.5 8h16m-4-4 4 4-4 4m5 4h-16m4-4-4 4 4 4"/>
@@ -60,6 +60,20 @@
             <path d="M4.5 6.5h15m-15 5.5h15m-15 5.5h15"/>
           </svg>
           <span>منو</span>
+        </a></li>
+      </ul>
+      <ul id="superadmin-nav-links" class="nav-links" hidden>
+        <li><a href="/shops">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10v10h16V10M3 10l2-6h14l2 6M3 10h18m-11 10v-6h4v6"/></svg>
+          <span>مغازه‌ها</span>
+        </a></li>
+        <li><a href="/settings/system-backup">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/></svg>
+          <span>بک‌آپ کامل</span>
+        </a></li>
+        <li><a href="/settings/appearance">
+          <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16m-11-2v4m6-9v4M9 5v4"/></svg>
+          <span>تنظیمات</span>
         </a></li>
       </ul>
     </nav>

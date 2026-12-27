@@ -441,8 +441,9 @@ async function showWorkspace(user) {
   workspacePath = null;
   const admin = user.role === 'admin';
   const superadmin = user.role === 'superadmin';
-  workspace.classList.toggle('superadmin-workspace', superadmin);
-  $('.workspace-nav').hidden = superadmin;
+  $('#shop-nav-links').hidden = superadmin;
+  $('#superadmin-nav-links').hidden = !superadmin;
+  $('.nav-brand').href = superadmin ? '/shops' : '/';
   $('#shop-settings-actions').hidden = superadmin;
   $('#superadmin-settings-actions').hidden = !superadmin;
   $('#menu-app-order').hidden = superadmin;
@@ -492,7 +493,9 @@ function showWorkspacePage(url, mode) {
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup'].includes(path);
-  const activePath = menuPage ? '/settings' : path === '/follow-ups' ? '/' : path === '/section-5/day' ? '/section-5' : path;
+  const activePath = workspaceUser.role === 'superadmin'
+    ? (path === '/settings' ? '/settings/appearance' : path)
+    : (menuPage ? '/settings' : path === '/follow-ups' ? '/' : path === '/section-5/day' ? '/section-5' : path);
   for (const link of workspace.querySelectorAll('.nav-links a')) {
     if (link.pathname === activePath) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -814,7 +817,9 @@ function reactionBar(message, interactive = true) {
     event.stopPropagation();
     const hadFocus = document.activeElement === button;
     const active = !isActive();
-    if (button.disabled || !await confirmStatusChange(
+    if (button.disabled) return;
+    const settled = deposited(message) === BigInt(message.amount);
+    if ((!active || !settled) && !await confirmStatusChange(
       active ? 'روشن کردن علامت آتش' : 'برداشتن علامت آتش',
       active ? 'وضعیت این حواله به «فیش نمیاد» تغییر کند؟' : 'وضعیت این حواله به «فیش میاد» تغییر کند؟',
       active ? 'روشن کردن آتش' : 'برداشتن آتش',
