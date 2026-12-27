@@ -1870,3 +1870,5 @@ a.change-card:hover { border-color: var(--accent); }
   /* The longer activity title has no unread badge. Keep it clear of the header. */
   #chat-launch { font-size: .8125rem; }
 }
+
+.ledger-load-older { justify-self: center; margin: 8px auto; max-width: 100%; }

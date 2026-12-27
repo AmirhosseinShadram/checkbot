@@ -39,6 +39,9 @@ let contacts = [];
 let users = [];
 let selected = null;
 const ledgerFilters = new Set();
+const ledgerPageSize = 150;
+let ledgerVisibleLimit = ledgerPageSize;
+const ledgerRowSignatures = new WeakMap();
 let editing = null;
 let editingReceipt = null;
 let deleting = null;
@@ -163,8 +166,14 @@ async function apiRequest(path, data, method = 'POST', signal) {
     ? { method, body: data }
     : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
   let response, result;
+  const controller = new AbortController();
+  const relayAbort = () => controller.abort(signal.reason);
+  if (signal?.aborted) relayAbort();
+  else signal?.addEventListener('abort', relayAbort, { once: true });
+  const slowOperation = data instanceof FormData || /backup\/(?:export|restore|import|download)$/.test(path);
+  const deadline = setTimeout(() => controller.abort(), slowOperation ? 180000 : options.method && options.method !== 'GET' ? 45000 : 25000);
   try {
-    response = await fetch('/api/' + path, { ...options, signal });
+    response = await fetch('/api/' + path, { ...options, signal: controller.signal });
     result = await response.json();
   } catch (issue) {
     signal?.throwIfAborted();
@@ -173,6 +182,9 @@ async function apiRequest(path, data, method = 'POST', signal) {
       ? 'پاسخ سرور دریافت نشد؛ قبل از تلاش دوباره، بررسی کنید که تغییر ثبت نشده باشد.'
       : 'دریافت اطلاعات از سرور ناموفق بود. اتصال اینترنت را بررسی کنید.';
     throw Object.assign(new Error(message), { status: response?.status, cause: issue });
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener('abort', relayAbort);
   }
   signal?.throwIfAborted();
   if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError');
@@ -488,6 +500,7 @@ function showLogin() {
   transfers = [];
   resetReceiptSelection();
   ledgerFilters.clear();
+  ledgerVisibleLimit = ledgerPageSize;
   $('#ledger-filter').open = false;
   dailyTransfers = [];
   reportTransfers = [];
@@ -637,6 +650,7 @@ function showWorkspacePage(url, mode) {
     if (!(desktopKeyboard && focusReceiptAmount()) && !touchNavigation) back.focus({ preventScroll: true });
   } else {
     const position = mode === 'pop' ? history.state?.resultPosition : null;
+    if (path === '/' && position?.transferId) renderList(position.transferId);
     const result = position && screen.querySelector(path === '/'
       ? `[data-transfer="${position.transferId}"] .thread-link`
       : `[data-result-transfer="${position.transferId}"]` + (position.receiptId ? `[data-result-receipt="${position.receiptId}"]` : ''));
@@ -1631,7 +1645,48 @@ function filterReportDays() {
   }
 }
 
-function renderList() {
+// Keep recent cards visible first, without changing the underlying complete
+// data used for filtering, keyboard navigation, reports or direct links.
+function ledgerWindow(entries, limit, requiredId = null) {
+  const ordered = entries.toSorted(byRegistration);
+  const required = requiredId === null ? -1 : ordered.findIndex(entry => entry.id === requiredId);
+  const visibleLimit = Math.max(limit, required < 0 ? 0 : ordered.length - required);
+  const start = Math.max(0, ordered.length - visibleLimit);
+  return { entries: ordered.slice(start), remaining: start, limit: visibleLimit };
+}
+
+function reconcileLedgerNodes(list, desired) {
+  const keep = new Set(desired);
+  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+  let cursor = list.firstElementChild;
+  for (const child of desired) {
+    if (child === cursor) cursor = cursor.nextElementSibling;
+    else list.insertBefore(child, cursor);
+  }
+}
+
+function createLedgerCard(transfer) {
+  const row = node('article', undefined, 'row');
+  row.tabIndex = -1;
+  row.dataset.transfer = transfer.id;
+  const thread = node('button', undefined, 'thread-link');
+  thread.type = 'button';
+  if (transfer.canEdit) thread.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+  const arrow = node('span', '›');
+  arrow.setAttribute('aria-hidden', 'true');
+  const label = node('span');
+  label.dir = 'rtl';
+  if (transfer.receipts.length) {
+    label.append(node('bdi', number.format(transfer.receipts.length)), ' فیش');
+  } else {
+    label.textContent = 'ثبت فیش';
+  }
+  thread.append(label, arrow);
+  row.append(transferMessage(transfer, { showProgress: true }), reactionBar(transfer), thread);
+  return transferItem(row, transfer);
+}
+
+function renderList(requiredId = null) {
   const list = $('#transfers');
   const hasFilters = ledgerFilters.size > 0;
   const visible = hasFilters ? transfers.filter(matchesLedgerFilter) : transfers;
@@ -1650,26 +1705,63 @@ function renderList() {
   filterButton.title = filterLabel;
   $('#ledger-filter').classList.toggle('has-selection', hasFilters);
   $('#ledger-filter-clear').hidden = !hasFilters;
-  list.replaceChildren(datedEntries(visible, transfer => {
-    const row = node('article', undefined, 'row');
-    row.tabIndex = -1;
-    row.dataset.transfer = transfer.id;
-    const thread = node('button', undefined, 'thread-link');
-    thread.type = 'button';
-    if (transfer.canEdit) thread.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
-    const arrow = node('span', '›');
-    arrow.setAttribute('aria-hidden', 'true');
-    const label = node('span');
-    label.dir = 'rtl';
-    if (transfer.receipts.length) {
-      label.append(node('bdi', number.format(transfer.receipts.length)), ' فیش');
-    } else {
-      label.textContent = 'ثبت فیش';
+  const view = ledgerWindow(visible, ledgerVisibleLimit, requiredId);
+  ledgerVisibleLimit = view.limit;
+  const existing = new Map([...list.children].map(child => [child.dataset.ledgerKey, child]));
+  const desired = [];
+  if (view.remaining) {
+    let older = existing.get('older');
+    if (!older) {
+      older = node('button', '', 'outline ledger-load-older');
+      older.type = 'button';
+      older.dataset.ledgerKey = 'older';
+      older.setAttribute('aria-controls', 'transfers');
+      older.addEventListener('click', () => {
+        const first = list.querySelector('[data-transfer]');
+        const offset = first?.getBoundingClientRect().top;
+        const id = first ? Number(first.dataset.transfer) : null;
+        const focused = document.activeElement === older;
+        ledgerVisibleLimit += ledgerPageSize;
+        renderList();
+        const anchor = id && list.querySelector('[data-transfer="' + id + '"]');
+        if (anchor && offset !== undefined) {
+          window.scrollBy(0, anchor.getBoundingClientRect().top - offset);
+          if (focused) anchor.focus({ preventScroll: true });
+        }
+      });
     }
-    thread.append(label, arrow);
-    row.append(transferMessage(transfer, { showProgress: true }), reactionBar(transfer), thread);
-    return transferItem(row, transfer);
-  }));
+    older.textContent = 'نمایش حواله‌های قدیمی‌تر (' + number.format(view.remaining) + ')';
+    desired.push(older);
+  }
+  let day;
+  for (const transfer of view.entries) {
+    const nextDay = dayKey.format(new Date(transfer.created));
+    if (nextDay !== day) {
+      const key = 'day:' + nextDay;
+      const divider = existing.get(key) || dateDivider(transfer.created);
+      divider.dataset.ledgerKey = key;
+      desired.push(divider);
+      day = nextDay;
+    }
+    const key = 'transfer:' + transfer.id;
+    const signature = JSON.stringify(transfer);
+    let card = existing.get(key);
+    if (!card || ledgerRowSignatures.get(card) !== signature) {
+      card = createLedgerCard(transfer);
+      card.dataset.ledgerKey = key;
+      ledgerRowSignatures.set(card, signature);
+    }
+    desired.push(card);
+  }
+  const active = document.activeElement;
+  const activeRow = active?.closest('#transfers [data-transfer]');
+  const activeId = activeRow?.dataset.transfer;
+  reconcileLedgerNodes(list, desired);
+  if (activeId && !active.isConnected) {
+    const row = list.querySelector('[data-transfer="' + activeId + '"]');
+    const target = active.matches('.thread-link') ? row?.querySelector('.thread-link') : row;
+    target?.focus({ preventScroll: true });
+  }
 }
 
 function matchesLedgerFilter(transfer) {
@@ -3132,7 +3224,7 @@ $('#back-to-ledger').addEventListener('click', () => {
   }
   const previous = selected;
   selected = null;
-  renderList();
+  renderList(previous);
   renderDetail();
   $('#detail').classList.remove('screen-enter');
   $('#ledger').classList.add('screen-enter');
@@ -3322,7 +3414,7 @@ function liveScrollAnchor() {
   });
   const attributes = visible && ['data-receipt', 'data-transfer', 'data-result-transfer', 'data-result-receipt', 'data-checklist-key', 'data-checklist-action', 'data-day']
     .filter(name => visible.hasAttribute(name)).map(name => '[' + name + '="' + CSS.escape(visible.getAttribute(name)) + '"]');
-  return { selector: attributes?.join(''), offset: visible?.getBoundingClientRect().top, y: window.scrollY };
+  return { selector: attributes?.join(''), offset: visible?.getBoundingClientRect().top, y: window.scrollY, transferId: Number(visible?.dataset.transfer) || null };
 }
 
 function restoreLiveScroll(anchor) {
@@ -3363,7 +3455,7 @@ async function flushLiveUpdates() {
         }
         transfers = snapshot;
         ++detailRefreshSequence;
-        renderList();
+        renderList(anchor.transferId);
         if (selected !== null) renderDetail();
       } else if (path === '/reports') await loadDaily(signal, true);
       else if (path === '/backup') await backup.load(signal);
@@ -3382,8 +3474,9 @@ async function flushLiveUpdates() {
           transfers = mergeLiveTransfers(previous, updates);
           if (previous !== transfers) {
             ++detailRefreshSequence;
-            renderList();
             const after = transfers.find(transfer => transfer.id === selected);
+            // Do not touch the hidden ledger while a receipt thread is open.
+            if (selected === null || !after) renderList(anchor.transferId);
             if (before !== after && selected !== null) renderDetail();
           }
         } else if (path === '/reports') {

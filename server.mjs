@@ -1,5 +1,8 @@
 import { createServer } from 'node:http';
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, scrypt, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { isIP } from 'node:net';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -199,6 +202,9 @@ try {
 }
 db.exec('PRAGMA foreign_keys = ON');
 const hash = value => createHash('sha256').update(value).digest('hex');
+const digestAsync = promisify(scrypt);
+const gzipAsync = promisify(gzip);
+const trustedPublicOrigin = process.env.CHECKBOT_PUBLIC_ORIGIN ? new URL(process.env.CHECKBOT_PUBLIC_ORIGIN).origin : null;
 const now = () => new Date().toISOString();
 // Browsers limit persistent cookies even when the server session has no deadline.
 const cookieLifetime = 400 * 24 * 60 * 60;
@@ -235,6 +241,7 @@ if (development) {
   const [html, type] = assets.get('/');
   assets.set('/', [html.toString().replace('</head>', `<meta name="checkbot-revision" content="${revision}">\n</head>`), type]);
 }
+const assetTags = new Map([...assets].map(([path, [contents]]) => [path, '"' + hash(contents) + '"']));
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status });
@@ -344,6 +351,7 @@ function trackingCode(value) {
 }
 
 async function readBody(request, limit) {
+  if (Number(request.headers['content-length']) > limit) fail(413, 'درخواست بیش از حد بزرگ است.');
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -372,6 +380,7 @@ const backupLinkLifetime = 2 * 60 * 1000;
 let backupStorageUsed = 0;
 let backupUploads = 0;
 let fullBackupBusy = false;
+const legacyImportShops = new Set();
 
 function discardExpiredBackups(now = Date.now()) {
   for (const [token, backup] of temporaryBackups) {
@@ -448,27 +457,91 @@ transaction(() => {
   }
 });
 
+// Bounded per-account/IP and aggregate request budgets. Anonymous traffic
+// cannot make an unbounded queue of expensive password verifications.
 const loginAttempts = new Map();
-function login(data, ip, response) {
+const requestBudgets = new Map();
+const budgetLimit = 20000;
+let activeLoginChecks = 0;
+let activeHttpRequests = 0;
+function consumeBudget(map, key, limit, interval, response, cost = 1) {
   const time = Date.now();
-  for (const [address, attempt] of loginAttempts) {
-    if (attempt.expires <= time) loginAttempts.delete(address);
+  let bucket = map.get(key);
+  if (!bucket || bucket.expires <= time) {
+    if (map.size >= budgetLimit && !map.has(key)) {
+      response.setHeader('Retry-After', '5');
+      fail(429, 'تعداد درخواست‌ها زیاد است. کمی بعد دوباره تلاش کنید.');
+    }
+    bucket = { count: 0, expires: time + interval };
+    map.set(key, bucket);
   }
-  const attempt = loginAttempts.get(ip) || { count: 0, expires: time + 60000 };
-  if (attempt.count >= 10) fail(429, 'تلاش‌های ورود زیاد است. یک دقیقه دیگر امتحان کنید.');
-  attempt.count++;
-  loginAttempts.set(ip, attempt);
-  const username = typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
-  const user = get(`
+  if (bucket.count + cost > limit) {
+    response.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.expires - time) / 1000))));
+    fail(429, 'تعداد درخواست‌ها زیاد است. کمی بعد دوباره تلاش کنید.');
+  }
+  bucket.count += cost;
+}
+setInterval(() => {
+  const time = Date.now();
+  for (const map of [loginAttempts, requestBudgets]) for (const [key, bucket] of map) {
+    if (bucket.expires <= time) map.delete(key);
+  }
+}, 15000).unref();
+
+function clientAddress(request) {
+  const peer = request.socket.remoteAddress || 'unknown';
+  // Never trust a client-supplied forwarding header. The optional loopback
+  // proxy must overwrite X-Real-IP, not append an untrusted client value.
+  if (process.env.CHECKBOT_TRUST_LOOPBACK_PROXY === '1' && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(peer)) {
+    const forwarded = request.headers['x-real-ip'];
+    if (typeof forwarded === 'string' && isIP(forwarded)) return forwarded;
+  }
+  return peer;
+}
+
+function checkMutationOrigin(request) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
+  const site = request.headers['sec-fetch-site'];
+  if (site === 'cross-site' || site === 'same-site') fail(403, 'مبدأ درخواست مجاز نیست.');
+  const origin = request.headers.origin;
+  if (!origin) return; // authenticated CLI clients and old same-origin browsers
+  let parsed;
+  try { parsed = new URL(origin); } catch { fail(403, 'مبدأ درخواست مجاز نیست.'); }
+  if (!['http:', 'https:'].includes(parsed.protocol)) fail(403, 'مبدأ درخواست مجاز نیست.');
+  if (trustedPublicOrigin) {
+    if (parsed.origin !== trustedPublicOrigin) fail(403, 'مبدأ درخواست مجاز نیست.');
+  } else if (site !== 'same-origin' && parsed.host.toLowerCase() !== String(request.headers.host ?? '').toLowerCase()) {
+    fail(403, 'مبدأ درخواست مجاز نیست.');
+  }
+}
+
+async function login(data, ip, response) {
+  const time = Date.now();
+  const username = typeof data.username === 'string' ? data.username.trim().toLowerCase().slice(0, 40) : '';
+  const validUsername = typeof data.username === 'string' && data.username.trim().length <= 40 && /^[a-z0-9._-]{3,40}$/.test(username);
+  const account = validUsername ? username : ':invalid';
+  const pair = 'pair:' + ip + ':' + account;
+  // A noisy account should not block unrelated accounts behind the same NAT.
+  consumeBudget(loginAttempts, pair, 10, 60000, response);
+  consumeBudget(loginAttempts, 'ip:' + ip, 120, 60000, response);
+  consumeBudget(loginAttempts, 'account:' + account, 60, 60000, response);
+  if (activeLoginChecks >= 4) {
+    response.setHeader('Retry-After', '2');
+    fail(429, 'ورودهای هم‌زمان زیاد است. چند ثانیه بعد تلاش کنید.');
+  }
+  const user = validUsername ? get(`
     SELECT u.*, shops.name AS shop_name FROM users u LEFT JOIN shops ON shops.id = u.shop_id
     WHERE u.username = ? AND u.deleted_at IS NULL
-  `, username);
+  `, username) : null;
   const [salt, expected] = (user?.password || `missing:${'0'.repeat(128)}`).split(':');
   const value = typeof data.password === 'string' && data.password.length <= 128 ? data.password : '';
-  if (!timingSafeEqual(digest(value, salt), Buffer.from(expected, 'hex')) || !user) {
-    fail(401, 'نام کاربری یا رمز عبور درست نیست.');
-  }
-  loginAttempts.delete(ip);
+  let actual;
+  activeLoginChecks++;
+  try { actual = await digestAsync(value, salt, 64); }
+  finally { activeLoginChecks--; }
+  if (!timingSafeEqual(actual, Buffer.from(expected, 'hex')) || !user) fail(401, 'نام کاربری یا رمز عبور درست نیست.');
+  loginAttempts.delete(pair);
+  loginAttempts.delete('account:' + account);
   const token = randomBytes(32).toString('hex');
   // Do not revive expired legacy sessions or delete persistent ones.
   run('DELETE FROM sessions WHERE expires <> ? AND expires <= ?', persistentSession, time);
@@ -636,6 +709,64 @@ function transferRows(user, onlyFollowed = false, transferId = null) {
     byId.get(receipt.transfer_id)?.receipts.push(receipt);
   }
   return transfers;
+}
+
+// All ledger readers in the same shop get the same snapshot. Cache only
+// bounded, short-lived serialized data, never cookies or user sessions.
+const ledgerCache = new Map();
+const ledgerCacheLimit = 24 * 1024 * 1024;
+const ledgerCacheCount = 8;
+let ledgerCacheBytes = 0;
+let ledgerDataVersion = null;
+function invalidateLedger(shop) {
+  if (shop === undefined) { ledgerCache.clear(); ledgerCacheBytes = 0; return; }
+  const cached = ledgerCache.get(shop);
+  if (cached) { ledgerCacheBytes -= cached.json.length; ledgerCache.delete(shop); }
+}
+function ledgerSnapshot(user) {
+  // A separate maintenance/test connection can write to SQLite too.
+  const version = get('PRAGMA data_version').data_version;
+  if (ledgerDataVersion !== version) { invalidateLedger(); ledgerDataVersion = version; }
+  const shop = user.shop_id;
+  const cached = ledgerCache.get(shop);
+  if (cached && cached.until > Date.now()) return cached;
+  invalidateLedger(shop);
+  const json = Buffer.from(JSON.stringify(transferRows(user)));
+  const snapshot = { json, until: Date.now() + 3000, compressed: null };
+  if (json.length <= ledgerCacheLimit / 2) {
+    while (ledgerCache.size && (ledgerCache.size >= ledgerCacheCount || ledgerCacheBytes + json.length > ledgerCacheLimit)) {
+      invalidateLedger(ledgerCache.keys().next().value);
+    }
+    ledgerCache.set(shop, snapshot);
+    ledgerCacheBytes += json.length;
+  }
+  return snapshot;
+}
+setInterval(() => {
+  for (const [shop, cached] of ledgerCache) if (cached.until <= Date.now()) invalidateLedger(shop);
+}, 5000).unref();
+
+function acceptsGzip(request) {
+  return String(request.headers['accept-encoding'] ?? '').split(',').some(entry => {
+    const [encoding, ...parameters] = entry.trim().toLowerCase().split(';');
+    return encoding.trim() === 'gzip' && !parameters.some(value => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(value));
+  });
+}
+async function sendLedgerSnapshot(request, response, snapshot) {
+  response.setHeader('Vary', 'Accept-Encoding');
+  if (snapshot.json.length >= 2048 && snapshot.json.length <= ledgerCacheLimit && acceptsGzip(request)) {
+    // All concurrent readers of one unchanged ledger share one compression.
+    snapshot.compressed ??= gzipAsync(snapshot.json, { level: 4 }).catch(() => null);
+    const compressed = await snapshot.compressed;
+    const current = requireSession(request.liveSession); // access may be revoked during compression
+    if (current.shop_id !== request.liveUser.shop_id) fail(403, 'دسترسی به مغازه تغییر کرده است.');
+    if (compressed && !response.destroyed) {
+      response.setHeader('Content-Encoding', 'gzip');
+      response.end(compressed);
+      return;
+    }
+  }
+  if (!response.destroyed) response.end(snapshot.json);
 }
 
 const checklistDayFormat = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone: 'Asia/Tehran' });
@@ -923,6 +1054,7 @@ async function handleBackupFile(request, response, session, { full, restoring })
     temporaryBackups.clear();
     backupStorageUsed = 0;
     loginAttempts.clear();
+    requestBudgets.clear();
     sessionCookie(response, '', 0);
     return {};
   } finally {
@@ -1018,6 +1150,7 @@ function publishLiveMutation(request, path, result) {
   const user = request.liveUser;
   const shop = user.shop_id;
   if (path === '/api/system-backup/restore') {
+    invalidateLedger();
     invalidateLiveChecklist();
     for (const clients of liveStreams.values()) for (const client of clients) endLiveStream(client, true);
     return;
@@ -1027,7 +1160,7 @@ function publishLiveMutation(request, path, result) {
     return;
   }
   const managed = path.match(/^\/api\/shops\/(\d+)\/(?:admin|accountants)(?:\/\d+)?$/);
-  if (managed) { broadcastLive(Number(managed[1]), { kind: 'users' }); return; }
+  if (managed) { invalidateLedger(Number(managed[1])); broadcastLive(Number(managed[1]), { kind: 'users' }); return; }
   if (shop === null) return;
   if (path === '/api/daily-checklist') {
     invalidateLiveChecklist(shop);
@@ -1040,10 +1173,10 @@ function publishLiveMutation(request, path, result) {
     broadcastLive(shop, { kind: 'contacts' }); return;
   }
   if (/^\/api\/users(?:\/\d+(?:\/password)?)?$/.test(path)) {
-    broadcastLive(shop, { kind: 'users' }); return;
+    invalidateLedger(shop); broadcastLive(shop, { kind: 'users' }); return;
   }
   if (['/api/backup/import', '/api/shop-backup/restore'].includes(path)) {
-    invalidateLiveChecklist(shop); broadcastLive(shop, { kind: 'reset' }); return;
+    invalidateLedger(shop); invalidateLiveChecklist(shop); broadcastLive(shop, { kind: 'reset' }); return;
   }
   const transferPath = path.match(/^\/api\/transfers\/(\d+)(?:\/system-registration|\/receipts(?:\/delete)?)?$/);
   const receiptsPath = path.match(/^\/api\/receipts\/(\d+)$/);
@@ -1054,6 +1187,7 @@ function publishLiveMutation(request, path, result) {
     : path === '/api/reactions' ? request.liveData?.id
     : followupPath ? (request.liveData?.transferId || request.liveTransferId) : null;
   if (!transferId) return;
+  invalidateLedger(shop);
   invalidateLiveChecklist(shop);
   if (!liveStreams.get(shop)?.size) return;
   const transfer = transferRows(user, false, transferId)[0] || null;
@@ -1062,10 +1196,14 @@ function publishLiveMutation(request, path, result) {
 
 async function route(request, response, path) {
   const method = request.method;
-  if (method === 'POST' && path === '/api/login') return login(await body(request), request.socket.remoteAddress, response);
+  if (method === 'POST' && path === '/api/login') return login(await body(request), clientAddress(request), response);
   const token = request.headers.cookie?.match(/(?:^|;\s*)checkbot=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = token && hash(token);
   const user = requireSession(session);
+  const write = !['GET', 'HEAD'].includes(method);
+  if (path !== '/api/logout') {
+    consumeBudget(requestBudgets, (write ? 'write:' : 'read:') + user.id, write ? 360 : 900, 60000, response);
+  }
   request.liveUser = user;
   request.liveSession = session;
   const opening = method === 'GET' && path === '/api/me';
@@ -1191,8 +1329,16 @@ async function route(request, response, path) {
     return download;
   }
   if (method === 'POST' && path === '/api/backup/import') {
-    const records = validateBackup(await authorizedBody(12 * 1024 * 1024));
-    return transaction(() => restoreBackup(db, records, user));
+    if (user.role !== 'admin') fail(403, 'وارد کردن بک‌آپ فقط در دسترس ادمین مغازه است.');
+    if (legacyImportShops.has(shop) || legacyImportShops.size >= 2) {
+      response.setHeader('Retry-After', '5');
+      fail(503, 'بازیابی دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.');
+    }
+    legacyImportShops.add(shop);
+    try {
+      const records = validateBackup(await authorizedBody(12 * 1024 * 1024));
+      return transaction(() => restoreBackup(db, records, user));
+    } finally { legacyImportShops.delete(shop); }
   }
   if (method === 'GET' && path === '/api/chat') {
     touchPresence(session, user);
@@ -1252,7 +1398,7 @@ async function route(request, response, path) {
     }
   }
   if (path === '/api/transfers') {
-    if (method === 'GET') return transferRows(user);
+    if (method === 'GET') { request.ledgerResponse = ledgerSnapshot(user); return null; }
     if (method === 'POST') {
       const data = await authorizedBody();
       const [value, sender, description, recipient] = transferFields(data);
@@ -1495,12 +1641,22 @@ async function route(request, response, path) {
   fail(404, 'این مسیر پیدا نشد.');
 }
 
-createServer(async (request, response) => {
+const httpServer = createServer({ headersTimeout: 20000, requestTimeout: 180000, connectionsCheckingInterval: 5000 }, async (request, response) => {
   response.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('Referrer-Policy', 'same-origin');
+  if (secure) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
   const path = request.url.split('?')[0];
+  let counted = false;
   try {
+    if (activeHttpRequests >= 256) {
+      response.setHeader('Retry-After', '2');
+      fail(503, 'سرور مشغول است؛ چند ثانیه بعد تلاش کنید.');
+    }
+    activeHttpRequests++;
+    counted = true;
+    checkMutationOrigin(request);
     const backupPath = path.match(/^\/downloads\/backup\/([a-f0-9]{48})$/);
     if (backupPath && ['GET', 'HEAD'].includes(request.method)) {
       serveBackup(request, response, backupPath[1]);
@@ -1515,8 +1671,18 @@ createServer(async (request, response) => {
       response.end(revision);
       return;
     }
-    const asset = request.method === 'GET' && assets.get(workspacePages.has(path) ? '/' : path);
+    const assetPath = workspacePages.has(path) ? '/' : path;
+    const asset = request.method === 'GET' && assets.get(assetPath);
     if (asset) {
+      if (!development && assetPath !== '/' && assetPath !== '/service-worker.js') {
+        const tag = assetTags.get(assetPath);
+        response.setHeader('Cache-Control', 'public, no-cache');
+        response.setHeader('ETag', tag);
+        if (String(request.headers['if-none-match'] ?? '').split(',').some(value => value.trim() === tag || value.trim() === '*')) {
+          response.writeHead(304).end();
+          return;
+        }
+      }
       const [contents, type] = asset;
       const isText = type.startsWith('text/') || type === 'application/manifest+json';
       response.setHeader('Content-Type', isText ? `${type}; charset=utf-8` : type);
@@ -1526,10 +1692,12 @@ createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     const result = await route(request, response, path);
     if (path === '/api/events' && response.headersSent) return;
+    if (request.ledgerResponse) { await sendLedgerSnapshot(request, response, request.ledgerResponse); return; }
     // A delivery failure must never turn a committed write into an API error.
     try { publishLiveMutation(request, path, result); }
     catch (issue) {
       console.error('Live synchronization failed:', issue);
+      invalidateLedger();
       invalidateLiveChecklist();
       for (const clients of liveStreams.values()) for (const client of clients) client.response.destroy();
     }
@@ -1537,8 +1705,13 @@ createServer(async (request, response) => {
   } catch (error) {
     if (!error.status) console.error(error);
     response.statusCode = error.status || 500;
-    response.end(JSON.stringify({ error: error.status ? error.message : 'خطایی در سرور رخ داد.' }));
+    if (!response.destroyed && !response.headersSent) response.end(JSON.stringify({ error: error.status ? error.message : 'خطایی در سرور رخ داد.' }));
+  } finally {
+    if (counted) activeHttpRequests--;
   }
-}).listen(Number(process.env.PORT || 3000), development ? '127.0.0.1' : process.env.HOST || '127.0.0.1', function () {
+});
+httpServer.maxConnections = 2500;
+httpServer.setTimeout(180000);
+httpServer.listen(Number(process.env.PORT || 3000), development ? '127.0.0.1' : process.env.HOST || '127.0.0.1', function () {
   console.log(`Checkbot listening on ${this.address().address}:${this.address().port}`);
 });
