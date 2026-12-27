@@ -2455,6 +2455,30 @@ async function openContactPicker(input) {
   }
 }
 
+function setupContactKeyboard(form) {
+  const name = form.elements.name;
+  const code = form.elements.accountingCode;
+  const submit = form.querySelector('button[type="submit"]');
+  const fields = [name, code, submit];
+  if (desktopKeyboard) code.placeholder = 'با زدن Tab وارد این فیلد شوید';
+  form.addEventListener('keydown', event => {
+    if (!desktopKeyboard || form.hidden || event.defaultPrevented || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = fields.indexOf(event.target);
+    if (index < 0) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const next = fields[index + (event.key === 'ArrowLeft' ? 1 : -1)];
+      if (next && !next.disabled) next.focus({ preventScroll: true });
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat && !submit.disabled) form.requestSubmit(submit);
+    }
+    // Tab and Shift+Tab keep the native form order.
+  });
+}
+setupContactKeyboard(contactForm);
+
 function openContactForm(contact = null) {
   editingContact = contact?.id ?? null;
   contactForm.elements.name.value = contact?.name || '';

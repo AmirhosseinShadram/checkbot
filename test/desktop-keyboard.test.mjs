@@ -194,3 +194,57 @@ test('desktop receipt left/right navigates the RTL fields and does not submit or
   form.hidden = true; assert.equal(press('ArrowRight'), false); form.hidden = false;
   ctx.desktopKeyboard = false; assert.equal(press('ArrowRight'), false); assert.equal(active, description);
 });
+
+test('contact form keyboard navigates name, optional code and save on desktop only', () => {
+  for (const desktopKeyboard of [true, false]) {
+    let handler, active, submissions = 0;
+    const fields = ['name', 'accountingCode', 'submit'].map(name => ({
+      name, disabled: false, focus() { active = this; },
+    }));
+    const [name, code, submit] = fields;
+    const form = {
+      elements: { name, accountingCode: code }, querySelector: () => submit,
+      addEventListener: (_, fn) => { handler = fn; },
+      requestSubmit(button) { assert.equal(button, submit); submissions++; },
+    };
+    const ctx = vm.createContext({ desktopKeyboard, contactForm: form });
+    vm.runInContext(extract('function setupContactKeyboard(', 'function openContactForm('), ctx);
+    active = name;
+    const press = (key, extra = {}) => { const e = event(key, active, extra); handler(e); return e.defaultPrevented; };
+    assert.equal(code.placeholder, desktopKeyboard ? 'با زدن Tab وارد این فیلد شوید' : undefined);
+    assert.equal(press('Tab'), false);
+    assert.equal(press('Tab', { shiftKey: true }), false);
+    assert.equal(press('ArrowLeft'), desktopKeyboard);
+    assert.equal(active, desktopKeyboard ? code : name);
+    if (!desktopKeyboard) {
+      assert.equal(press('Enter'), false);
+      assert.equal(submissions, 0);
+      continue;
+    }
+    assert.equal(press('ArrowLeft'), true); assert.equal(active, submit);
+    assert.equal(press('ArrowLeft'), true); assert.equal(active, submit);
+    assert.equal(press('ArrowRight'), true); assert.equal(active, code);
+    assert.equal(press('ArrowRight'), true); assert.equal(active, name);
+    assert.equal(press('ArrowRight'), true); assert.equal(active, name);
+    for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
+      assert.equal(press('ArrowLeft', extra), false);
+      assert.equal(press('Enter', extra), false);
+      assert.equal(active, name);
+    }
+    for (const field of fields) {
+      active = field;
+      assert.equal(press('Enter'), true);
+      assert.equal(press('Enter', { repeat: true }), true);
+    }
+    assert.equal(submissions, 3);
+    submit.disabled = true;
+    active = code;
+    press('Enter'); press('ArrowLeft');
+    assert.equal(submissions, 3);
+    assert.equal(active, code);
+  }
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const contact = html.match(/<form id="contact-form">([\s\S]*?)<\/form>/)[1];
+  assert.match(contact, /name="name"[^>]*>.*\s*<label>کد حسابداری \(اختیاری\)<input name="accountingCode"/);
+  assert.match(contact, /<button class="primary" type="submit">ذخیرهٔ مخاطب/);
+});

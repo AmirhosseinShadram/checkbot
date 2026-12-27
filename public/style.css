@@ -1305,6 +1305,7 @@ a.menu-row::after {
 .party-option + .party-option { border-top: 1px solid var(--line); }
 .party-option:hover, .party-option[aria-selected="true"] { background: var(--highlight); }
 .contact-search { width: 100%; }
+#contact-form input[name="accountingCode"]::placeholder { direction: rtl; text-align: right; }
 .contact-list { margin-top: 9px; }
 .contact-row {
   display: flex;
