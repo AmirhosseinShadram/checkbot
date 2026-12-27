@@ -112,7 +112,7 @@ input::placeholder { color: var(--muted); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :where(button, .nav-links a, a.outline, summary, .report-day) {
-    transition: scale 160ms cubic-bezier(.2, .75, .3, 1);
+    transition: scale 100ms cubic-bezier(.2, .75, .3, 1);
   }
   :where(button:not(:disabled), .nav-links a, a.outline, summary, .report-day):active {
     scale: .93;
@@ -122,11 +122,11 @@ input::placeholder { color: var(--muted); }
     transition-property: scale, background-color, border-color, color;
   }
 
-  .screen-enter { animation: screen-enter 240ms ease-out; }
+  .screen-enter { animation: screen-enter 120ms ease-out; }
   @keyframes screen-enter { from { opacity: .7; } to { opacity: 1; } }
   .screen-enter:not(#ledger, #detail, #backup, #daily, #reports, #report-day) {
     transform-origin: center top;
-    animation: page-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
+    animation: page-scale-in 140ms cubic-bezier(.2, .75, .3, 1);
   }
   /* Keep vertical scroll restoration and fixed controls in their regular positions. */
   #ledger.screen-enter > #transfers,
@@ -135,7 +135,7 @@ input::placeholder { color: var(--muted); }
   #daily.screen-enter > :is(header, #daily-results),
   #reports.screen-enter > :is(header, #report-days),
   #report-day.screen-enter > :is(header, #report-day-results) {
-    animation: screen-scale-in 260ms cubic-bezier(.2, .75, .3, 1);
+    animation: screen-scale-in 140ms cubic-bezier(.2, .75, .3, 1);
   }
   @keyframes screen-scale-in {
     from { opacity: .72; scale: .94 1; }
@@ -147,7 +147,7 @@ input::placeholder { color: var(--muted); }
   }
 
   dialog[open], #transfer-actions:not([hidden]) {
-    animation: panel-scale-in 290ms cubic-bezier(.2, .75, .3, 1);
+    animation: panel-scale-in 150ms cubic-bezier(.2, .75, .3, 1);
   }
   #transfer-actions { transform-origin: top left; }
   @keyframes panel-scale-in {
@@ -1761,7 +1761,7 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   #reports.screen-enter > :is(header, #report-days),
   #report-day.screen-enter > :is(header, #report-day-results),
   dialog[open] {
-    animation: screen-enter 240ms ease-out;
+    animation: screen-enter 120ms ease-out;
   }
 }
 

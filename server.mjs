@@ -1189,8 +1189,14 @@ function publishLiveMutation(request, path, result) {
   if (!transferId) return;
   invalidateLedger(shop);
   invalidateLiveChecklist(shop);
-  if (!liveStreams.get(shop)?.size) return;
+  // Opt-in only: return the same committed snapshot that is sent to other clients.
+  // Older clients keep the original response shape; a failed snapshot falls back to GET.
+  const includeSnapshot = request.method === 'POST' && (path === '/api/transfers'
+    || /^\/api\/transfers\/\d+\/receipts$/.test(path))
+    && new URL(request.url, 'http://localhost').searchParams.get('snapshot') === '1';
+  if (!includeSnapshot && !liveStreams.get(shop)?.size) return;
   const transfer = transferRows(user, false, transferId)[0] || null;
+  if (includeSnapshot && transfer) result.transfer = transfer;
   broadcastLive(shop, { kind: 'transfer', id: transferId, transfer });
 }
 

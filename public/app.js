@@ -574,7 +574,7 @@ function loadWorkspacePage(url, signal) {
     case '/': return loadTransfers(signal);
     case '/shops': return loadShops(signal);
     case '/users': return workspaceUser.role === 'admin' && loadUsers(signal);
-    case '/contacts': return loadContacts(signal);
+    case '/contacts': return loadContacts(signal, true);
     case '/backup':
       return Promise.all([backup.load(signal), loadContacts(signal).catch(error => {
         if (!signal.aborted) notify(error.message);
@@ -670,8 +670,13 @@ function showWorkspacePage(url, mode) {
   }
 }
 
-async function navigateWorkspace(url, mode, resultPosition = null) {
+async function navigateWorkspace(url, mode, resultPosition = null, confirmedTransfer = null) {
   liveRefresh?.abort();
+  // The matching event is already included in the committed POST response.
+  // Keep any different or unrelated pending event for normal recovery.
+  if (confirmedTransfer && JSON.stringify(liveTransfers.get(confirmedTransfer.id)) === JSON.stringify(confirmedTransfer)) {
+    liveTransfers.delete(confirmedTransfer.id);
+  }
   if (liveTransfers.size || liveKinds.size || liveChecklist) liveReset = true;
   liveTransfers.clear();
   liveKinds.clear();
@@ -683,7 +688,12 @@ async function navigateWorkspace(url, mode, resultPosition = null) {
   const { signal } = controller;
   try {
     try {
-      await loadWorkspacePage(url, signal);
+      if (confirmedTransfer && url.pathname === '/' && String(confirmedTransfer.id) === url.searchParams.get('transfer')) {
+        // The POST already returned the authorized, committed record. Going back
+        // to the ledger still performs its normal full refresh.
+        transfers = mergeLiveTransfers(transfers, new Map([[confirmedTransfer.id, confirmedTransfer]]));
+        ++detailRefreshSequence;
+      } else await loadWorkspacePage(url, signal);
     } catch (error) {
       if (signal.aborted) return;
       notify(error.message);
@@ -709,7 +719,7 @@ document.addEventListener('click', event => {
       { transform: 'scale(.90)', easing: 'cubic-bezier(.15, .75, .3, 1)' },
       { transform: 'scale(1.035)', offset: .62 },
       { transform: 'scale(1)' },
-    ], { duration: 280 });
+    ], { duration: 120 });
     tapAnimations.set(control, feedback);
   });
 }, { capture: true });
@@ -1522,15 +1532,19 @@ async function saveDailyChecklist(entry) {
   const generation = sessionGeneration;
   dailyChecklistSaving = true;
   dailyChecklistSequence++;
+  let confirmed = false;
   try {
     const entries = await api('daily-checklist', { day, key: entry.key, fingerprint: entry.fingerprint, completed: !entry.completed });
-    if (day === checklistShownDay && generation === sessionGeneration) renderDailyChecklist(entries);
+    if (day === checklistShownDay && generation === sessionGeneration) {
+      renderDailyChecklist(entries);
+      confirmed = true;
+    }
   } catch (issue) {
     if (issue.name !== 'AbortError' && generation === sessionGeneration) notify(issue.message);
   } finally {
     if (generation === sessionGeneration) {
       dailyChecklistSaving = false;
-      if (workspacePath === '/list') refreshDailyChecklist();
+      if (workspacePath === '/list' && (!confirmed || !liveConnected)) refreshDailyChecklist();
     }
   }
 }
@@ -2406,9 +2420,9 @@ function createReceiptForm(transferId) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, { capture: true });
-  bindForm(form, data => api('transfers/' + transferId + '/receipts', data), async () => {
+  bindForm(form, data => api('transfers/' + transferId + '/receipts?snapshot=1', data), async result => {
     if (form.isConnected && !form.hidden && workspacePath === '/' && selected === transferId) input.focus({ preventScroll: true });
-    await refreshSavedDetail(transferId);
+    await refreshSavedDetail(transferId, result.transfer);
     if (form.isConnected) scheduleReceiptRegistrationReveal();
   });
   return form;
@@ -2531,9 +2545,13 @@ function applyRegistrationUpdate(updated) {
   }
 }
 
-async function refreshSavedDetail(transferId) {
+async function refreshSavedDetail(transferId, confirmedTransfer = null) {
   try {
-    await refreshDetailTransfer(transferId);
+    if (confirmedTransfer?.id === transferId && workspacePath === '/' && !navigation && selected === transferId) {
+      ++detailRefreshSequence;
+      transfers = mergeLiveTransfers(transfers, new Map([[transferId, confirmedTransfer]]));
+      renderDetail();
+    } else await refreshDetailTransfer(transferId);
   } catch (issue) {
     if (issue.name !== 'AbortError' && issue.status !== 401) {
       notify('تغییر ذخیره شد، اما دریافت اطلاعات جدید ناموفق بود. حواله را دوباره باز کنید.');
@@ -2635,9 +2653,9 @@ function renderContacts() {
   });
 }
 
-async function loadContacts(signal) {
+async function loadContacts(signal, renderDirectory = workspacePath === '/contacts') {
   contacts = (await getPageData('contacts', signal)).toSorted((first, second) => first.name.localeCompare(second.name, 'fa-IR'));
-  renderContacts();
+  if (renderDirectory) renderContacts();
   for (const suggestions of partySuggestions) suggestions.refresh();
   for (const suggestions of backupPartySuggestions) suggestions.refresh();
   for (const suggestions of dailyPartySuggestions) suggestions.refresh();
@@ -3690,13 +3708,13 @@ bindForm($('#shop-member-delete-form'), async () => {
 bindForm($('#login-form'), data => api('login', data), showWorkspace);
 bindForm(transferForm, async data => {
   const created = editing === null;
-  const result = await (created ? api('transfers', data) : api('transfers/' + editing, data, 'PATCH'));
+  const result = await (created ? api('transfers?snapshot=1', data) : api('transfers/' + editing, data, 'PATCH'));
   return { ...result, created };
-}, async ({ id, created }) => {
+}, async ({ id, created, transfer }) => {
   if (created && workspacePath === '/' && !navigation && selected === null) {
     const url = new URL('/', location.href);
     url.searchParams.set('transfer', id);
-    await navigateWorkspace(url, 'push');
+    await navigateWorkspace(url, 'push', null, transfer);
     if (selected === id && !desktopKeyboard && (!useAmountKeypad || matchMedia('(pointer: fine)').matches)) {
       $('.receipt-form input[name="amount"]')?.focus();
     }

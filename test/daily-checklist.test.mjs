@@ -147,7 +147,7 @@ test('checklist UI ignores a stale polling response after a tick is saved', asyn
   const entry = { key: 'رضا', fingerprint: 'old', completed: false };
   const ctx = vm.createContext({
     checklistShownDay: '2026-12-27', workspacePath: '/list', renderChecklistDate: () => {}, sessionGeneration: 1, dailyChecklistSaving: false, dailyChecklistSequence: 0,
-    dailyChecklistEntries: [entry],
+    dailyChecklistEntries: [entry], liveConnected: false,
     $: () => ({ open: true }), dailyChecklistStatus: () => {}, notify: () => {},
     getPageData: () => new Promise(resolve => responses.push(resolve)),
     api: async (_, data) => [{ ...entry, completed: data.completed }],

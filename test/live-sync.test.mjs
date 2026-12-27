@@ -63,16 +63,20 @@ test('live stream delivers committed shop-scoped ledger deltas and checklist tic
       const x=await a.next(),y=await c.next();
       assert.equal(x.event,'message');assert.equal(x.data.kind,kind);assert.deepEqual(y,x);return x.data;
     }
-    const {result:{id}}=await request('transfers',admin,{sender:'رضا',recipient:'علی',amount:'100'},'POST',201);
-    let change=await both('transfer');assert.equal(change.id,id);assert.equal(change.transfer.sender,'رضا');
+    const {result:created}=await request('transfers?snapshot=1',admin,{sender:'رضا',recipient:'علی',amount:'100'},'POST',201);
+    const {id}=created;
+    let change=await both('transfer');assert.equal(change.id,id);assert.equal(change.transfer.sender,'رضا');assert.deepEqual(created.transfer,change.transfer);
+    assert.deepEqual(created.transfer,(await request('transfers/'+id,admin)).result);
     const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',dateStyle:'short'}).format(new Date());
     const {result:[emptyEntry]}=await request('daily-checklist?day='+day,clerk);
     assert.equal(emptyEntry.key,'علی');
     await request('daily-checklist',admin,{day,key:emptyEntry.key,fingerprint:emptyEntry.fingerprint,completed:true});
     const firstTick=(await both('checklist')).entry;
     assert.equal(firstTick.completed,true);assert.equal(firstTick.completedBy,'مدیر سامانه');
-    const {result:receipt}=await request('transfers/'+id+'/receipts',clerk,{amount:'10'},'POST',201);
-    change=await both('transfer');assert.equal(change.transfer.receipts[0].id,receipt.id);
+    await request('transfers/'+id+'/receipts?snapshot=1',other,{amount:'10'},'POST',404);
+    const {result:receipt}=await request('transfers/'+id+'/receipts?snapshot=1',clerk,{amount:'10'},'POST',201);
+    change=await both('transfer');assert.equal(change.transfer.receipts[0].id,receipt.id);assert.deepEqual(receipt.transfer,change.transfer);
+    assert.deepEqual(receipt.transfer,(await request('transfers/'+id,clerk)).result);
     const {result:[entry]}=await request('daily-checklist?day='+day,admin);
     assert.equal(entry.completed,false);assert.equal(entry.completedBy,null);assert.notEqual(entry.fingerprint,emptyEntry.fingerprint);
     await request('daily-checklist',clerk,{day,key:entry.key,fingerprint:entry.fingerprint,completed:true});
