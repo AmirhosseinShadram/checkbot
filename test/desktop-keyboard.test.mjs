@@ -127,7 +127,7 @@ test('cancelling deregistration prevents any API mutation', async () => {
 
 test('desktop bare Control focuses receipt amount, exits selection, and preserves shortcuts and dialogs', () => {
   const listeners = {}, windowEvents = {};
-  let focuses = 0, cancels = 0, opens = 0, menuCloses = 0, modal = false;
+  let focuses = 0, cancels = 0, opens = 0, contactOpens = 0, menuCloses = 0, modal = false;
   const doc = { activeElement: {}, addEventListener: (type, fn) => { listeners[type] = fn; },
     querySelector: () => modal ? {} : null };
   const input = { focus() { focuses++; doc.activeElement = this; } };
@@ -136,10 +136,11 @@ test('desktop bare Control focuses receipt amount, exits selection, and preserve
   const ctx = vm.createContext({
     desktopKeyboard: true, workspaceUser: {}, workspacePath: '/', selected: 9, navigation: null,
     workspace: { hidden: false }, actions, receiptSelectionTransfer: null, document: doc,
-    $: selector => ({ '#ledger': ledger, '#detail': detail, '#conversation .receipt-form': form })[selector],
+    $: selector => ({ '#ledger': ledger, '#detail': detail, '#conversation .receipt-form': form, '#contacts': { hidden: false } })[selector],
     window: { addEventListener: (type, fn) => { windowEvents[type] = fn; } },
     changeReceiptSelectionMode: active => { assert.equal(active, false); cancels++; form.hidden = false; ctx.receiptSelectionTransfer = null; },
     openTransferForm: () => { opens++; },
+    openContactForm: () => { contactOpens++; },
     closeTransferActions: () => { menuCloses++; actions.hidden = true; },
   });
   vm.runInContext(extract('let bareControl =', 'function setupPartySuggestions('), ctx);
@@ -166,6 +167,16 @@ test('desktop bare Control focuses receipt amount, exits selection, and preserve
   ctx.selected = null; ledger.hidden = false; detail.hidden = true;
   ctrl(); assert.equal(opens, 1);
   press(); listeners.keydown(event('c', doc.activeElement)); release(); assert.equal(opens, 1);
+  ctx.workspacePath = '/contacts';
+  ctrl(); assert.equal(contactOpens, 1);
+  for (const key of ['c', 'v', 'a', 'Shift']) {
+    press(); listeners.keydown(event(key, doc.activeElement, { ctrlKey: true })); release();
+  }
+  modal = true; ctrl(); modal = false;
+  ctx.desktopKeyboard = false; ctrl(); ctx.desktopKeyboard = true;
+  ctx.navigation = {}; ctrl(); ctx.navigation = null;
+  press(); ctx.workspacePath = '/'; release();
+  assert.equal(contactOpens, 1); assert.equal(opens, 1);
 });
 
 test('desktop receipt left/right navigates the RTL fields and does not submit or intercept other keys', () => {
@@ -226,6 +237,12 @@ test('contact form keyboard navigates name, optional code and save on desktop on
     assert.equal(press('ArrowRight'), true); assert.equal(active, code);
     assert.equal(press('ArrowRight'), true); assert.equal(active, name);
     assert.equal(press('ArrowRight'), true); assert.equal(active, name);
+    assert.equal(press('ArrowUp'), true); assert.equal(active, name);
+    assert.equal(press('ArrowDown'), true); assert.equal(active, code);
+    assert.equal(press('ArrowDown'), true); assert.equal(active, submit);
+    assert.equal(press('ArrowDown'), true); assert.equal(active, submit);
+    assert.equal(press('ArrowUp'), true); assert.equal(active, code);
+    assert.equal(press('ArrowUp'), true); assert.equal(active, name);
     for (const extra of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
       assert.equal(press('ArrowLeft', extra), false);
       assert.equal(press('Enter', extra), false);
@@ -247,4 +264,37 @@ test('contact form keyboard navigates name, optional code and save on desktop on
   const contact = html.match(/<form id="contact-form">([\s\S]*?)<\/form>/)[1];
   assert.match(contact, /name="name"[^>]*>.*\s*<label>کد حسابداری \(اختیاری\)<input name="accountingCode"/);
   assert.match(contact, /<button class="primary" type="submit">ذخیرهٔ مخاطب/);
+});
+
+test('contact directory arrows follow filtered rows and Enter edits without hijacking buttons or modifiers', () => {
+  let handler, active, edited = 0, scrolled = 0, modal = false;
+  const rows = [1, 2, 3].map(id => ({
+    id, closest: () => rows[id - 1], focus: () => {active = rows[id - 1];},
+    scrollIntoView: () => scrolled++,
+    querySelector: selector => {assert.equal(selector, '[data-contact-action="edit"]');return {click:()=>edited++};},
+  }));
+  const search = {closest:()=>null};
+  const section = {hidden:false, closest:()=>null, addEventListener:(_, fn)=>handler=fn, querySelectorAll:()=>rows};
+  const ctx = vm.createContext({desktopKeyboard:true, workspacePath:'/contacts', navigation:null,
+    document:{querySelector:()=>modal?{}:null}, $:selector=>selector==='#contacts'?section:search});
+  vm.runInContext(extract('function setupContactDirectoryKeyboard(', 'const transferList'),ctx);
+  active = search;
+  const press = (key, extra={}) => { const e=event(key,active,extra); handler(e); return e.defaultPrevented; };
+  assert.equal(press('ArrowDown'),true);assert.equal(active,rows[0]);
+  assert.equal(press('ArrowDown'),true);assert.equal(active,rows[1]);
+  assert.equal(press('ArrowUp'),true);assert.equal(active,rows[0]);
+  assert.equal(press('ArrowUp'),true);assert.equal(active,rows[0]);
+  assert.equal(scrolled,4);
+  assert.equal(press('Enter'),true);assert.equal(edited,1);
+  assert.equal(press('Enter',{repeat:true}),true);assert.equal(edited,1);
+  active=search;press('ArrowUp');assert.equal(active,rows[2]);
+  const deleteButton={closest:()=>rows[2]};active=deleteButton;
+  assert.equal(press('Enter'),false);assert.equal(edited,1);
+  assert.equal(press('ArrowUp'),true);assert.equal(active,rows[1]);
+  for(const extra of [{ctrlKey:true},{shiftKey:true},{altKey:true},{metaKey:true},{isComposing:true}]){
+    assert.equal(press('ArrowUp',extra),false);assert.equal(press('Enter',extra),false);
+  }
+  modal=true;assert.equal(press('ArrowUp'),false);modal=false;
+  ctx.desktopKeyboard=false;assert.equal(press('ArrowUp'),false);ctx.desktopKeyboard=true;
+  ctx.workspacePath='/';assert.equal(press('ArrowDown'),false);
 });

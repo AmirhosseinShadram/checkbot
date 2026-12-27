@@ -1312,6 +1312,7 @@ a.menu-row::after {
   overflow-wrap: anywhere;
 }
 .contact-row + .contact-row { border-top: 1px solid var(--line); }
+#contact-list .contact-row:focus-visible { background: var(--highlight); outline-offset: -2px; border-radius: 6px; }
 .contact-identity { display: grid; }
 .contact-identity small { color: var(--muted); }
 .contact-actions { display: flex; gap: 6px; }

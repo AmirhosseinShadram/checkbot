@@ -2623,8 +2623,18 @@ function renderContactResults(list, search, render, byCode = false) {
 }
 
 function renderContacts() {
-  renderContactResults($('#contact-list'), $('#contact-search').value, contact => {
+  const list = $('#contact-list');
+  const focused = document.activeElement;
+  const focusedId = focused?.closest?.('.contact-row')?.dataset.contactId;
+  const focusedAction = focused?.dataset?.contactAction;
+  renderContactResults(list, $('#contact-search').value, contact => {
     const row = node('div', undefined, 'contact-row');
+    row.dataset.contactId = String(contact.id);
+    if (desktopKeyboard) {
+      row.tabIndex = -1;
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', contact.name);
+    }
     const name = node('strong', contact.name);
     name.dir = 'auto';
     const identity = node('div', undefined, 'contact-identity');
@@ -2637,10 +2647,12 @@ function renderContacts() {
     const actions = node('div', undefined, 'contact-actions');
     const edit = node('button', 'ویرایش', 'outline');
     edit.type = 'button';
+    edit.dataset.contactAction = 'edit';
     edit.setAttribute('aria-label', 'ویرایش ' + contact.name);
     edit.addEventListener('click', () => openContactForm(contact));
     const remove = node('button', 'حذف', 'outline danger-text');
     remove.type = 'button';
+    remove.dataset.contactAction = 'delete';
     remove.setAttribute('aria-label', 'حذف ' + contact.name);
     remove.addEventListener('click', () => {
       deletingContact = contact.id;
@@ -2651,6 +2663,12 @@ function renderContacts() {
     row.append(identity, actions);
     return row;
   });
+  // A live update must not lose the keyboard's selected contact.
+  if (desktopKeyboard && focusedId && !list.contains(focused)) {
+    const row = [...list.querySelectorAll('.contact-row')].find(item => item.dataset.contactId === focusedId);
+    const control = focusedAction && row?.querySelector('[data-contact-action="' + focusedAction + '"]');
+    (control || row || $('#contact-search')).focus({ preventScroll: true });
+  }
 }
 
 async function loadContacts(signal, renderDirectory = workspacePath === '/contacts') {
@@ -2716,9 +2734,10 @@ function setupContactKeyboard(form) {
         || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const index = fields.indexOf(event.target);
     if (index < 0) return;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
-      const next = fields[index + (event.key === 'ArrowLeft' ? 1 : -1)];
+      const forward = event.key === 'ArrowLeft' || event.key === 'ArrowDown';
+      const next = fields[index + (forward ? 1 : -1)];
       if (next && !next.disabled) next.focus({ preventScroll: true });
     } else if (event.key === 'Enter') {
       event.preventDefault();
@@ -2735,7 +2754,37 @@ function openContactForm(contact = null) {
   contactForm.elements.accountingCode.value = contact?.accountingCode || '';
   $('#contact-title').textContent = contact ? 'ویرایش مخاطب' : 'افزودن مخاطب';
   $('#contact-dialog').showModal();
+  if (desktopKeyboard) contactForm.elements.name.focus({ preventScroll: true });
 }
+
+function setupContactDirectoryKeyboard(section) {
+  section.addEventListener('keydown', event => {
+    if (!desktopKeyboard || section.hidden || workspacePath !== '/contacts' || navigation
+        || document.querySelector('dialog[open]') || event.defaultPrevented || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.target;
+    const row = target.closest?.('.contact-row');
+    if (event.key === 'Enter' && row && target === row) {
+      event.preventDefault();
+      if (!event.repeat) row.querySelector('[data-contact-action="edit"]')?.click();
+      return;
+    }
+    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    // From search, the section itself, or an existing row; normal buttons/links
+    // outside the list retain their usual keyboard behavior.
+    if (!row && target !== section && target !== $('#contact-search')) return;
+    const rows = [...section.querySelectorAll('.contact-row')];
+    if (!rows.length) return;
+    const current = rows.indexOf(row);
+    const direction = event.key === 'ArrowDown' ? 1 : -1;
+    const next = current < 0 ? (direction > 0 ? rows[0] : rows.at(-1))
+      : rows[Math.max(0, Math.min(rows.length - 1, current + direction))];
+    event.preventDefault();
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+}
+setupContactDirectoryKeyboard($('#contacts'));
 
 const transferList = $('#transfers');
 const transferForm = $('#transfer-form');
@@ -2835,6 +2884,10 @@ transferForm.addEventListener('keydown', event => {
 });
 
 let bareControl = null;
+function canOpenContactWithControl() {
+  return desktopKeyboard && workspaceUser && workspacePath === '/contacts' && !navigation
+    && !workspace.hidden && !$('#contacts').hidden && !document.querySelector('dialog[open]');
+}
 function canOpenWithControl() {
   return workspaceUser && workspacePath === '/' && selected === null && !navigation
     && !$('#ledger').hidden && !document.querySelector('dialog[open]') && actions.hidden;
@@ -2862,14 +2915,16 @@ document.addEventListener('keydown', event => {
   }
   if (event.repeat) return;
   bareControl = !event.altKey && !event.metaKey && !event.shiftKey
-    && (canOpenWithControl() || canFocusReceiptWithControl()) ? { transferId: selected } : null;
+    && (canOpenWithControl() || canFocusReceiptWithControl() || canOpenContactWithControl())
+      ? { transferId: selected, path: workspacePath } : null;
 }, { capture: true });
 document.addEventListener('keyup', event => {
   if (event.key !== 'Control') return;
   const pending = bareControl;
   bareControl = null;
-  if (!pending || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || pending.transferId !== selected) return;
-  if (canOpenWithControl()) openTransferForm();
+  if (!pending || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || pending.transferId !== selected || pending.path !== workspacePath) return;
+  if (canOpenContactWithControl()) openContactForm();
+  else if (canOpenWithControl()) openTransferForm();
   else if (canFocusReceiptWithControl()) {
     if (!actions.hidden) closeTransferActions();
     focusReceiptAmount({ leaveSelection: true });
