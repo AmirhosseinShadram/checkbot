@@ -1239,7 +1239,21 @@ a.menu-row::after {
   border-radius: 9px;
   background: var(--surface);
 }
-#recipient-suggestions { top: auto; bottom: calc(100% + 4px); }
+/* Transfer suggestions expand below either field, including on touch screens. */
+#transfer-form .party-suggestions {
+  position: static;
+  grid-column: 1 / -1;
+  background: #20394c;
+  border-color: #42637a;
+}
+#transfer-form .party-option:hover,
+#transfer-form .party-option[aria-selected="true"] { background: #315d80; }
+:root[data-theme="day"] #transfer-form .party-suggestions {
+  background: #e5f1f8;
+  border-color: #a7c7dc;
+}
+:root[data-theme="day"] #transfer-form .party-option:hover,
+:root[data-theme="day"] #transfer-form .party-option[aria-selected="true"] { background: #b6d8ed; }
 .party-option {
   display: block;
   width: 100%;

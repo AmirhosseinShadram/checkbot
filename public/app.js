@@ -2353,7 +2353,7 @@ function openTransferForm(transfer = null) {
   transferDialog.showModal();
   if (desktopKeyboard) {
     for (const name of ['sender', 'recipient']) {
-      transferForm.elements[name].title = 'برای انتخاب پیشنهاد مخاطب از Alt و کلیدهای بالا و پایین استفاده کنید.';
+      transferForm.elements[name].title = 'برای ورود به پیشنهادها Enter و برای انتخاب از کلیدهای بالا و پایین استفاده کنید.';
     }
   }
   transferForm.elements.amount.focus();
@@ -2520,10 +2520,24 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
   document.addEventListener('pointerdown', event => {
     if (event.target !== input && !list.contains(event.target)) close();
   }, { capture: true });
+  function setActive(index) {
+    list.children[active]?.setAttribute('aria-selected', 'false');
+    active = index;
+    const option = list.children[active];
+    input.setAttribute('aria-activedescendant', option.id);
+    option.setAttribute('aria-selected', 'true');
+    // Scroll only the suggestions list, not the document or open keyboard.
+    const optionRect = option.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    if (optionRect.top < listRect.top) list.scrollTop -= listRect.top - optionRect.top;
+    else if (optionRect.bottom > listRect.bottom) list.scrollTop += optionRect.bottom - listRect.bottom;
+  }
+
   input.addEventListener('keydown', event => {
-    // In the desktop transfer form, plain arrows move between fields;
-    // Alt+arrows retain keyboard access to the contact suggestions.
-    if (desktopKeyboard && input.form === transferForm
+    const transferKeyboard = desktopKeyboard && input.form === transferForm;
+    if (transferKeyboard && (event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey)) return;
+    // Keep field navigation until Enter activates the suggestions (Alt+arrows still work).
+    if (transferKeyboard && active === -1
         && ['ArrowUp', 'ArrowDown'].includes(event.key) && !event.altKey) return;
     if (event.key === 'ArrowDown' && list.hidden) refresh();
     if (list.hidden) return;
@@ -2532,20 +2546,15 @@ function setupPartySuggestions(input, byCode = false, rememberSelection = byCode
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
+    } else if (transferKeyboard && event.key === 'Enter' && !event.altKey && (active === -1 || event.repeat)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) setActive(0);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const direction = event.key === 'ArrowDown' ? 1 : -1;
-      list.children[active]?.setAttribute('aria-selected', 'false');
-      active = active === -1 && direction === -1 ? matches.length - 1
-        : (active + direction + matches.length) % matches.length;
-      const option = list.children[active];
-      input.setAttribute('aria-activedescendant', option.id);
-      option.setAttribute('aria-selected', 'true');
-      // Scroll only the suggestions list, not the document or open keyboard.
-      const optionRect = option.getBoundingClientRect();
-      const listRect = list.getBoundingClientRect();
-      if (optionRect.top < listRect.top) list.scrollTop -= listRect.top - optionRect.top;
-      else if (optionRect.bottom > listRect.bottom) list.scrollTop += optionRect.bottom - listRect.bottom;
+      setActive(active === -1 && direction === -1 ? matches.length - 1
+        : (active + direction + matches.length) % matches.length);
     } else if (event.key === 'Enter' && active !== -1) {
       event.preventDefault();
       choose(matches[active]);
