@@ -2373,7 +2373,8 @@ function createReceiptForm(transferId) {
   input.title = receiptAmount.title;
   input.maxLength = receiptAmount.maxLength;
   input.required = true;
-  input.placeholder = 'مبلغ فیش (مثلاً ۱۲۵.۵۰۰)';
+  input.placeholder = desktopKeyboard && !useAmountKeypad ? 'مبلغ فیش — کلید Ctrl' : 'مبلغ فیش (مثلاً ۱۲۵.۵۰۰)';
+  if (desktopKeyboard && !useAmountKeypad) input.title += ' — کلید Ctrl برای ورود به مبلغ فیش';
   input.setAttribute('aria-label', 'مبلغ فیش (میلیون تومان)');
   const description = node('input');
   description.name = 'trackingCode';
@@ -2381,7 +2382,7 @@ function createReceiptForm(transferId) {
   description.dir = 'auto';
   description.maxLength = 100;
   description.autocomplete = 'off';
-  description.placeholder = desktopKeyboard ? 'با Tab وارد توضیحات شوید (اختیاری)' : 'توضیحات (اختیاری)';
+  description.placeholder = desktopKeyboard ? 'توضیحات (اختیاری) — کلید Tab' : 'توضیحات (اختیاری)';
   description.setAttribute('aria-label', 'توضیحات (اختیاری)');
   const amountEntry = node('div', undefined, 'amount-entry');
   const controls = node('div', undefined, 'amount-controls');
@@ -3390,6 +3391,13 @@ $('#back-to-ledger').addEventListener('click', () => {
   const row = $(`[data-transfer="${previous}"]`);
   (row ?? $('#ledger-filter summary')).focus();
 });
+if (desktopKeyboard) {
+  for (const button of [$('#new-transfer'), $('#new-contact')]) {
+    button.querySelector('.ctrl-shortcut').hidden = false;
+  }
+  $('#new-transfer').title = 'ثبت حواله — کلید Ctrl';
+  $('#new-contact').title = 'افزودن مخاطب — کلید Ctrl';
+}
 $('#new-transfer').addEventListener('click', () => openTransferForm());
 const userDialog = $('#user-dialog');
 const userForm = $('#user-form');
@@ -3756,6 +3764,23 @@ for (const form of [transferForm, dailySearchForm]) {
     button.addEventListener('click', () => openContactPicker(form.elements[button.dataset.pickContact]));
   }
 }
+function setupDeleteConfirmationKeyboard(dialog, cancel, confirm) {
+  dialog.addEventListener('keydown', event => {
+    if (!desktopKeyboard || !dialog.open || event.defaultPrevented || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const current = event.target;
+    if (current !== cancel && current !== confirm) return;
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      const next = event.key === 'ArrowUp' ? cancel : confirm;
+      if (!next.disabled) next.focus({ preventScroll: true });
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat && !current.disabled) current.click();
+    }
+  });
+}
+setupDeleteConfirmationKeyboard($('#delete-dialog'), $('#cancel-delete'), $('#confirm-delete'));
 $('#cancel-delete').addEventListener('click', () => $('#delete-dialog').close());
 for (const button of document.querySelectorAll('dialog .close')) {
   button.addEventListener('click', () => button.closest('dialog').close());

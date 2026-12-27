@@ -65,3 +65,37 @@ test('message Delete opens existing confirmation with specific amount and names;
   const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
   assert.match(html,/<button class="outline" id="cancel-delete" type="button" autofocus>/);
 });
+
+test('delete confirmation arrows choose cancel or confirm; Enter triggers only the focused action once',()=>{
+  let handler, active, cancels=0, confirms=0;
+  const cancel={disabled:false,focus(){active=cancel;},click(){cancels++;}};
+  const confirm={disabled:false,focus(){active=confirm;},click(){confirms++;}};
+  const dialog={open:true,addEventListener:(_,fn)=>handler=fn};
+  const ctx=vm.createContext({desktopKeyboard:true});
+  vm.runInContext(extract('function setupDeleteConfirmationKeyboard(', 'setupDeleteConfirmationKeyboard($(\''),ctx);
+  ctx.setupDeleteConfirmationKeyboard(dialog,cancel,confirm);
+  active=cancel;
+  const press=(k,extra={})=>{const e=key(k,active,extra);handler(e);return e.defaultPrevented;};
+  assert.equal(press('ArrowDown'),true);assert.equal(active,confirm);
+  press('ArrowDown');assert.equal(active,confirm);
+  press('ArrowUp');assert.equal(active,cancel);
+  press('Enter');press('Enter',{repeat:true});assert.equal(cancels,1);assert.equal(confirms,0);
+  press('ArrowDown');press('Enter');press('Enter',{repeat:true});assert.equal(confirms,1);
+  confirm.disabled=true;active=cancel;press('ArrowDown');assert.equal(active,cancel);
+  assert.equal(press('Tab'),false);assert.equal(press('Escape'),false);
+  for(const extra of [{ctrlKey:true},{shiftKey:true},{altKey:true},{metaKey:true},{isComposing:true}]){
+    assert.equal(press('ArrowDown',extra),false);assert.equal(press('Enter',extra),false);
+  }
+  confirm.disabled=false;dialog.open=false;assert.equal(press('Enter'),false);
+  dialog.open=true;ctx.desktopKeyboard=false;assert.equal(press('ArrowDown'),false);
+  assert.equal(cancels,1);assert.equal(confirms,1);
+});
+
+test('Ctrl hints are present at transfer, contact and receipt entry, with mobile placeholders preserved',()=>{
+  const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+  assert.match(html,/id="new-transfer"[^>]*>[^\n]*class="ctrl-shortcut add-transfer-shortcut" hidden>کلید <bdi>Ctrl<\/bdi>/);
+  assert.match(html,/id="new-contact"[^>]*>[^\n]*class="ctrl-shortcut" hidden>کلید <bdi>Ctrl<\/bdi>/);
+  assert.match(source,/if \(desktopKeyboard\) \{\s*for \(const button of \[\$\('#new-transfer'\), \$\('#new-contact'\)\]\)/);
+  assert.match(source,/input\.placeholder = desktopKeyboard && !useAmountKeypad \? 'مبلغ فیش — کلید Ctrl' : 'مبلغ فیش \(مثلاً ۱۲۵\.۵۰۰\)'/);
+  assert.match(source,/description\.placeholder = desktopKeyboard \? 'توضیحات \(اختیاری\) — کلید Tab' : 'توضیحات \(اختیاری\)'/);
+});

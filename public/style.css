@@ -505,6 +505,15 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   box-shadow: 0 7px 25px var(--shadow);
 }
 .add-transfer:hover, .primary:hover { background: #f9dfa9; }
+.ctrl-shortcut { font-size: .7rem; font-weight: 700; white-space: nowrap; }
+#new-contact .ctrl-shortcut { margin-inline-start: 5px; }
+.add-transfer:has(.add-transfer-shortcut:not([hidden])) {
+  width: 64px;
+  height: 64px;
+  align-content: center;
+  gap: 3px;
+}
+.add-transfer-shortcut { font-size: .65rem; }
 .back-control {
   display: flex;
   flex: none;
