@@ -1424,7 +1424,7 @@ function renderDailyChecklist(entries) {
   }
   $('#daily-checklist-count').textContent = number.format(entries.filter(entry => entry.completed).length)
     + ' از ' + number.format(entries.length) + ' نفر';
-  dailyChecklistStatus(entries.length ? '' : 'برای این روز طرف دومی با فیش ثبت‌شده وجود ندارد.');
+  dailyChecklistStatus(entries.length ? '' : 'برای این روز طرف دومی ثبت نشده است.');
 }
 
 async function refreshDailyChecklist(signal) {

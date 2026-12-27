@@ -65,10 +65,15 @@ test('live stream delivers committed shop-scoped ledger deltas and checklist tic
     }
     const {result:{id}}=await request('transfers',admin,{sender:'رضا',recipient:'علی',amount:'100'},'POST',201);
     let change=await both('transfer');assert.equal(change.id,id);assert.equal(change.transfer.sender,'رضا');
+    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',dateStyle:'short'}).format(new Date());
+    const {result:[emptyEntry]}=await request('daily-checklist?day='+day,clerk);
+    assert.equal(emptyEntry.key,'علی');
+    await request('daily-checklist',admin,{day,key:emptyEntry.key,fingerprint:emptyEntry.fingerprint,completed:true});
+    assert.equal((await both('checklist')).entry.completed,true);
     const {result:receipt}=await request('transfers/'+id+'/receipts',clerk,{amount:'10'},'POST',201);
     change=await both('transfer');assert.equal(change.transfer.receipts[0].id,receipt.id);
-    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',dateStyle:'short'}).format(new Date());
     const {result:[entry]}=await request('daily-checklist?day='+day,admin);
+    assert.equal(entry.completed,false);assert.notEqual(entry.fingerprint,emptyEntry.fingerprint);
     await request('daily-checklist',clerk,{day,key:entry.key,fingerprint:entry.fingerprint,completed:true});
     const checklist=await both('checklist');assert.equal(checklist.day,day);assert.equal(checklist.entry.completed,true);
     assert.equal((await request('daily-checklist?day='+day,admin)).result[0].completed,true);

@@ -118,6 +118,8 @@ try {
     );
     CREATE INDEX IF NOT EXISTS active_receipts_by_shop_date
       ON receipts(shop_id, created) WHERE deleted_at IS NULL;
+    CREATE INDEX IF NOT EXISTS active_transfers_by_shop_date
+      ON transfers(shop_id, created) WHERE deleted_at IS NULL;
     CREATE INDEX IF NOT EXISTS recent_changes_by_shop ON recent_changes(shop_id, id DESC);
     CREATE INDEX IF NOT EXISTS recent_changes_alerts_by_shop ON recent_changes(shop_id, id DESC)
       WHERE action IN ('transfer-deleted', 'receipt-deleted', 'receipts-deleted', 'overpayment', 'fire-shortage');
@@ -666,7 +668,8 @@ function checklistTransfers(shop, day) {
 
 function dailyChecklist(user, day, change = null) {
   const shop = user.shop_id;
-  // Match exactly the same daily receipt groups and Tehran day as the report.
+  // Preserve the receipt-based totals and existing fingerprints, and add
+  // recipients of transfers created on this Tehran day even without receipts.
   return transaction(() => {
     const groups = dailyReceipts(checklistTransfers(shop, day), [{ field: 'recipient', query: '', exact: false }], day);
     const entries = groups.filter(group => contactKey(normalizeDigits(group.names.recipient))).map(group => ({
@@ -679,6 +682,27 @@ function dailyChecklist(user, day, change = null) {
       completed: false,
     }));
     const byKey = new Map(entries.map(entry => [entry.key, entry]));
+    const midnight = Date.parse(day);
+    const lower = new Date(midnight - 86400000).toISOString();
+    const upper = new Date(midnight + 86400000).toISOString();
+    const emptyRecipients = new Map();
+    for (const transfer of all(`
+      SELECT id, sender, recipient, description, amount, created FROM transfers
+      WHERE shop_id = ? AND deleted_at IS NULL AND created >= ? AND created < ?
+      ORDER BY id DESC`, shop, lower, upper)) {
+      if (checklistDayFormat.format(new Date(transfer.created)) !== day) continue;
+      const key = contactKey(normalizeDigits(transfer.recipient));
+      if (!key || byKey.has(key)) continue;
+      if (!emptyRecipients.has(key)) emptyRecipients.set(key, { name: transfer.recipient, records: [] });
+      emptyRecipients.get(key).records.push([transfer.id, contactKey(transfer.sender), transfer.description, transfer.amount, transfer.created]);
+    }
+    for (const [key, { name, records }] of emptyRecipients) {
+      // A zero-receipt tick is invalidated as soon as the first receipt is
+      // recorded. Receipt-backed ticks keep their existing fingerprint format.
+      const entry = { name, key, fingerprint: hash(JSON.stringify(['no-receipts', records])), completed: false };
+      entries.push(entry);
+      byKey.set(key, entry);
+    }
     const saved = all('SELECT recipient_key, fingerprint FROM daily_checklist WHERE shop_id = ? AND day = ?', shop, day);
     for (const row of saved) {
       const entry = byKey.get(row.recipient_key);
