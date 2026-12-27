@@ -29,6 +29,8 @@ let transfers = [];
 let dailyTransfers = [];
 let shownDay = '';
 let dailySelectedDay = '';
+let checklistSelectedDay = '';
+let checklistShownDay = '';
 let dailyChecklistSequence = 0;
 let dailyChecklistSaving = false;
 let dailyChecklistEntries = null;
@@ -80,6 +82,7 @@ const routes = new Map([
   ['/', 'ledger'],
   ['/shops', 'shops'],
   ['/reports', 'daily'],
+  ['/list', 'checklist'],
   ['/backup', 'backup'],
   ['/section-5', 'reports'],
   ['/section-5/day', 'report-day'],
@@ -416,10 +419,11 @@ function showLogin() {
   dailyTransfers = [];
   shownDay = '';
   dailySelectedDay = '';
+  checklistSelectedDay = '';
+  checklistShownDay = '';
   dailyChecklistSequence++;
   dailyChecklistSaving = false;
   dailyChecklistEntries = null;
-  $('#daily-checklist').open = false;
   $('#daily-checklist-list').replaceChildren();
   $('#daily-checklist-count').textContent = '';
   $('#daily-checklist-status').hidden = true;
@@ -491,6 +495,7 @@ function loadWorkspacePage(url, signal) {
       return Promise.all([loadDaily(signal), loadContacts(signal).catch(error => {
         if (!signal.aborted) notify(error.message);
       })]);
+    case '/list': return refreshDailyChecklist(signal);
     case '/section-5': return loadReports(signal);
     case '/section-5/day': return loadReportDay(url.searchParams.get('date'), signal);
     case '/follow-ups': return loadFollowups(signal);
@@ -505,10 +510,10 @@ function showWorkspacePage(url, mode) {
   closeTransferActions();
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-  const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup'].includes(path);
+  const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup', '/section-5', '/section-5/day'].includes(path);
   const activePath = workspaceUser.role === 'superadmin'
     ? (path === '/settings' ? '/settings/appearance' : path)
-    : (menuPage ? '/settings' : path === '/follow-ups' ? '/' : path === '/section-5/day' ? '/section-5' : path);
+    : (menuPage ? '/settings' : path === '/follow-ups' ? '/' : path);
   for (const link of workspace.querySelectorAll('.nav-links a')) {
     if (link.pathname === activePath) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -1313,28 +1318,30 @@ function renderDailyResults() {
 
 function renderDaily(now = new Date()) {
   const today = dayKey.format(now);
-  const day = dailySelectedDay || today;
-  if (shownDay !== day) {
-    dailyChecklistSequence++;
-    dailyChecklistEntries = null;
-    $('#daily-checklist-list').replaceChildren();
-    $('#daily-checklist-count').textContent = '';
-    $('#daily-checklist-status').hidden = true;
-  }
-  shownDay = day;
-  const date = new Date(day + 'T12:00:00Z');
-  $('#daily-date').replaceChildren(pairedDates(date, dayLabel));
-  const field = $('#daily-checklist-date');
-  field.dataset.day = day;
-  field.querySelector('bdi').textContent = solarDate.format(date);
-  $('#daily-back-today').hidden = day === today;
+  shownDay = dailySelectedDay || today;
+  $('#daily-date').replaceChildren(pairedDates(new Date(shownDay + 'T12:00:00Z'), dayLabel));
+  $('#daily-back-today').hidden = shownDay === today;
   renderDailyResults();
 }
 
 async function loadDaily(signal) {
   dailyTransfers = await getPageData('transfers', signal);
   renderDaily();
-  if ($('#daily-checklist').open) refreshDailyChecklist();
+}
+
+function renderChecklistDate(now = new Date()) {
+  const day = checklistSelectedDay || dayKey.format(now);
+  if (checklistShownDay !== day) {
+    dailyChecklistSequence++;
+    dailyChecklistEntries = null;
+    $('#daily-checklist-list').replaceChildren();
+    $('#daily-checklist-count').textContent = '';
+    $('#daily-checklist-status').hidden = true;
+  }
+  checklistShownDay = day;
+  const field = $('#daily-checklist-date');
+  field.dataset.day = day;
+  field.querySelector('bdi').textContent = solarDate.format(new Date(day + 'T12:00:00Z'));
 }
 
 function dailyChecklistStatus(message = '') {
@@ -1380,14 +1387,15 @@ function renderDailyChecklist(entries) {
   dailyChecklistStatus(entries.length ? '' : 'برای این روز طرف دومی با فیش ثبت‌شده وجود ندارد.');
 }
 
-async function refreshDailyChecklist() {
-  if (!shownDay || dailyChecklistSaving || !$('#daily-checklist').open) return;
-  const day = shownDay;
+async function refreshDailyChecklist(signal) {
+  renderChecklistDate();
+  if (dailyChecklistSaving) return;
+  const day = checklistShownDay;
   const sequence = ++dailyChecklistSequence;
   if (!dailyChecklistEntries) dailyChecklistStatus('در حال دریافت لیست…');
   try {
-    const entries = await getPageData('daily-checklist?day=' + encodeURIComponent(day));
-    if (sequence !== dailyChecklistSequence || day !== shownDay) return;
+    const entries = await getPageData('daily-checklist?day=' + encodeURIComponent(day), signal);
+    if (sequence !== dailyChecklistSequence || day !== checklistShownDay) return;
     renderDailyChecklist(entries);
   } catch (issue) {
     if (sequence === dailyChecklistSequence && issue.name !== 'AbortError') dailyChecklistStatus(issue.message);
@@ -1395,28 +1403,29 @@ async function refreshDailyChecklist() {
 }
 
 async function saveDailyChecklist(entry) {
-  if (dailyChecklistSaving || !shownDay) return;
-  const day = shownDay;
+  if (dailyChecklistSaving || !checklistShownDay) return;
+  const day = checklistShownDay;
   const generation = sessionGeneration;
   dailyChecklistSaving = true;
   dailyChecklistSequence++;
   try {
     const entries = await api('daily-checklist', { day, key: entry.key, fingerprint: entry.fingerprint, completed: !entry.completed });
-    if (day === shownDay && generation === sessionGeneration) renderDailyChecklist(entries);
+    if (day === checklistShownDay && generation === sessionGeneration) renderDailyChecklist(entries);
   } catch (issue) {
     if (issue.name !== 'AbortError' && generation === sessionGeneration) notify(issue.message);
   } finally {
     if (generation === sessionGeneration) {
       dailyChecklistSaving = false;
-      refreshDailyChecklist();
+      if (workspacePath === '/list') refreshDailyChecklist();
     }
   }
 }
 
 async function openDailyRecipient(name) {
-  const day = shownDay;
+  const day = checklistShownDay;
+  if (!day) return;
   const generation = sessionGeneration;
-  $('#daily-checklist').open = false;
+  dailySelectedDay = day === dayKey.format(new Date()) ? '' : day;
   for (const input of dailySearchFields) {
     input.value = input.name === 'recipient' ? name : '';
     delete input.dataset.selectedContact;
@@ -1425,7 +1434,7 @@ async function openDailyRecipient(name) {
   for (const suggestions of dailyPartySuggestions) suggestions.close();
   $('#daily-results').replaceChildren(node('p', 'در حال دریافت جمع…', 'contact-empty daily-result'));
   try {
-    await loadDaily();
+    await navigateWorkspace(new URL('/reports', location.origin), 'push');
     if (generation === sessionGeneration && workspacePath === '/reports' && day === shownDay) {
       $('#daily-results').scrollIntoView({ block: 'nearest' });
     }
@@ -1438,9 +1447,8 @@ async function openDailyRecipient(name) {
 
 function selectDailyChecklistDay(value) {
   const today = dayKey.format(new Date());
-  dailySelectedDay = value && value < today ? value : '';
-  renderDaily();
-  loadDaily().catch(issue => { if (issue.name !== 'AbortError') notify(issue.message); });
+  checklistSelectedDay = value && value < today ? value : '';
+  refreshDailyChecklist();
 }
 
 async function loadReports(signal) {
@@ -3083,16 +3091,17 @@ for (const input of dailySearchFields) {
   });
 }
 dailySearchForm.addEventListener('submit', event => event.preventDefault());
-$('#daily-checklist').addEventListener('toggle', () => {
-  if ($('#daily-checklist').open && workspacePath === '/reports') refreshDailyChecklist();
+$('#daily-checklist-refresh').addEventListener('click', () => refreshDailyChecklist());
+$('#daily-back-today').addEventListener('click', () => {
+  dailySelectedDay = '';
+  renderDaily();
+  loadDaily().catch(issue => { if (issue.name !== 'AbortError') notify(issue.message); });
 });
-$('#daily-checklist-refresh').addEventListener('click', refreshDailyChecklist);
-$('#daily-back-today').addEventListener('click', () => selectDailyChecklistDay(''));
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && workspacePath === '/reports') refreshDailyChecklist();
+  if (!document.hidden && workspacePath === '/list') refreshDailyChecklist();
 });
 setInterval(() => {
-  if (!document.hidden && workspacePath === '/reports') refreshDailyChecklist();
+  if (!document.hidden && workspacePath === '/list') refreshDailyChecklist();
 }, 12000);
 const backup = createBackup({
   readTransfers: signal => getPageData('transfers', signal),
@@ -3105,7 +3114,7 @@ const reportCalendar = setupSolarCalendar({
   formatDay: date => solarDate.format(date),
   onChange: field => {
     if (field.closest('#backup')) backup.render();
-    else if (field.closest('#daily')) selectDailyChecklistDay(field.dataset.day);
+    else if (field.closest('#checklist')) selectDailyChecklistDay(field.dataset.day);
     else filterReportDays();
   },
 });
@@ -3126,6 +3135,7 @@ $('#backup-clear').addEventListener('click', () => {
 });
 window.addEventListener('pageshow', event => {
   if (event.persisted && workspacePath === '/reports') loadDaily().catch(error => notify(error.message));
+  if (event.persisted && workspacePath === '/list') refreshDailyChecklist();
 });
 setInterval(() => {
   if (workspacePath === '/reports' && !dailySelectedDay && dayKey.format(new Date()) !== shownDay) {

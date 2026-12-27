@@ -62,6 +62,11 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     }
 
 
+    const listPage = await fetch(base + '/list');
+    assert.equal(listPage.status, 200);
+    const listHtml = await listPage.text();
+    assert.match(listHtml, /<main id="checklist"[^>]*hidden>[\s\S]*?id="daily-checklist-list"/);
+    assert.doesNotMatch(dailyHtml.match(/<main id="daily"[\s\S]*?<\/main>/)[0], /id="daily-checklist"/);
     const reportDayPage = await fetch(base + '/section-5/day?date=2026-12-18');
     assert.equal(reportDayPage.status, 200);
     assert.match(await reportDayPage.text(), /<main id="report-day"[^>]*hidden>/);

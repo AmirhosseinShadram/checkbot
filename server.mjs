@@ -203,7 +203,7 @@ function sessionCookie(response, token, lifetime = cookieLifetime) {
 }
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/section-5', '/section-5/day', '/chat', '/changes', '/backup', '/follow-ups']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/list', '/section-5', '/section-5/day', '/chat', '/changes', '/backup', '/follow-ups']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],

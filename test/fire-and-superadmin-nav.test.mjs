@@ -67,7 +67,8 @@ test('navigation role changes safely when logging in as different users', () => 
 
 test('superadmin gets exactly three tabs and role-correct active tab routing', () => {
   const links = id => [...html.match(new RegExp('<ul id="'+id+'"[^>]*>([\\s\\S]*?)</ul>'))[1].matchAll(/href="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(links('shop-nav-links'), ['/', '/reports', '/backup', '/section-5', '/settings']);
+  assert.deepEqual(links('shop-nav-links'), ['/', '/reports', '/backup', '/list', '/settings']);
+  assert.match(html, /<section id="shop-settings-actions"[^>]*>[\s\S]*?href="\/section-5"/);
   assert.deepEqual(links('superadmin-nav-links'), ['/shops', '/settings/system-backup', '/settings/appearance']);
   assert.match(css, /#superadmin-nav-links\s*\{\s*grid-template-columns: repeat\(3,/);
   assert.doesNotMatch(css, /#workspace\.superadmin-workspace\s*\{[^}]*margin-inline-end: 0/);
@@ -79,7 +80,9 @@ test('superadmin gets exactly three tabs and role-correct active tab routing', (
     ['superadmin','/settings','/settings/appearance'],
     ['admin','/settings/system-backup','/settings'],
     ['accountant','/settings/appearance','/settings'],
-    ['accountant','/section-5/day','/section-5'],
+    ['accountant','/section-5/day','/settings'],
+    ['accountant','/section-5','/settings'],
+    ['accountant','/list','/list'],
   ]) {
     const ctx = vm.createContext({ path, workspaceUser: { role } });
     assert.equal(vm.runInContext(active+'activePath', ctx), expected);

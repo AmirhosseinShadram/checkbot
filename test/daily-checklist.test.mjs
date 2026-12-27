@@ -99,13 +99,13 @@ test('checklist UI ignores a stale polling response after a tick is saved', asyn
   const { readFileSync } = await import('node:fs');
   const vm = await import('node:vm');
   const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const start = source.indexOf('async function refreshDailyChecklist()');
+  const start = source.indexOf('async function refreshDailyChecklist(signal)');
   const end = source.indexOf('async function openDailyRecipient(', start);
   const responses = [];
   const rendered = [];
   const entry = { key: 'رضا', fingerprint: 'old', completed: false };
   const ctx = vm.createContext({
-    shownDay: '2026-12-27', sessionGeneration: 1, dailyChecklistSaving: false, dailyChecklistSequence: 0,
+    checklistShownDay: '2026-12-27', workspacePath: '/list', renderChecklistDate: () => {}, sessionGeneration: 1, dailyChecklistSaving: false, dailyChecklistSequence: 0,
     dailyChecklistEntries: [entry],
     $: () => ({ open: true }), dailyChecklistStatus: () => {}, notify: () => {},
     getPageData: () => new Promise(resolve => responses.push(resolve)),
@@ -129,20 +129,43 @@ test('opening a recipient clears other filters and uses an exact name match', as
   const start = source.indexOf('async function openDailyRecipient(');
   const end = source.indexOf('function selectDailyChecklistDay(', start);
   const fields = ['sender', 'description', 'recipient'].map(name => ({ name, value: 'old', dataset: { selectedContact: 'old' } }));
-  const checklist = { open: true };
   let loaded = 0, scrolled = 0;
   const output = { replaceChildren() {}, scrollIntoView() { scrolled++; } };
   const ctx = vm.createContext({
-    shownDay: '2026-12-26', sessionGeneration: 1, workspacePath: '/reports',
-    $: selector => selector === '#daily-checklist' ? checklist : output,
+    checklistShownDay: '2026-12-26', shownDay: '2026-12-26', dailySelectedDay: '', sessionGeneration: 1, workspacePath: '/list',
+    dayKey: { format: () => '2026-12-27' }, URL, location: { origin: 'https://example.test' },
+    $: () => output,
     dailySearchFields: fields, dailyPartySuggestions: [], node: () => ({}),
-    loadDaily: async () => { loaded++; },
+    navigateWorkspace: async (url, mode) => { assert.equal(url.pathname, '/reports'); assert.equal(mode, 'push'); loaded++; ctx.workspacePath = '/reports'; },
   });
   vm.runInContext(source.slice(start, end), ctx);
   await ctx.openDailyRecipient('رضا');
-  assert.equal(checklist.open, false);
+  assert.equal(ctx.dailySelectedDay, '2026-12-26');
   assert.deepEqual(fields.map(field => field.value), ['', '', 'رضا']);
   assert.deepEqual(fields.map(field => field.dataset.selectedContact), [undefined, undefined, 'رضا']);
   assert.equal(loaded, 1);
   assert.equal(scrolled, 1);
+});
+
+test('checklist date selection does not change the daily totals date', async () => {
+  const { readFileSync } = await import('node:fs');
+  const vm = await import('node:vm');
+  const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const elements = new Map();
+  const ctx = vm.createContext({
+    checklistSelectedDay: '2026-12-26', checklistShownDay: '2026-12-27',
+    shownDay: '2026-12-27', dailySelectedDay: '', dailyChecklistSequence: 4, dailyChecklistEntries: [],
+    dayKey: { format: () => '2026-12-27' }, solarDate: { format: date => date.toISOString().slice(0, 10) },
+    $: key => { if (!elements.has(key)) elements.set(key, { dataset: {}, replaceChildren() {}, querySelector: () => ({}) }); return elements.get(key); },
+  });
+  vm.runInContext(source.slice(source.indexOf('function renderChecklistDate('), source.indexOf('function dailyChecklistStatus(')), ctx);
+  ctx.renderChecklistDate();
+  assert.equal(ctx.checklistShownDay, '2026-12-26');
+  assert.equal(ctx.dailyChecklistSequence, 5);
+  assert.equal(ctx.dailyChecklistEntries, null);
+  assert.equal(ctx.shownDay, '2026-12-27');
+  assert.equal(ctx.dailySelectedDay, '');
+  ctx.checklistSelectedDay = '';
+  ctx.renderChecklistDate();
+  assert.equal(ctx.checklistShownDay, '2026-12-27');
 });
