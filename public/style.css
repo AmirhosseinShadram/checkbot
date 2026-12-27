@@ -1805,6 +1805,11 @@ html:has(.chat-dialog[open]) { overflow: hidden; }
   outline-offset: 3px;
 }
 #transfers .row { scroll-margin-block: 12px; }
+#conversation .receipt:focus-visible, #conversation .original-message:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+#conversation .receipt:focus-visible { scroll-margin-block: 90px 120px; }
 
 /* Keep selection reachable while receipts scroll; sorting stays in document flow.
    On narrow phone screens the chat button reserves space in the title row only. */

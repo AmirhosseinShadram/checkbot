@@ -1685,7 +1685,7 @@ function createLedgerCard(transfer) {
   row.dataset.transfer = transfer.id;
   const thread = node('button', undefined, 'thread-link');
   thread.type = 'button';
-  if (transfer.canEdit) thread.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+  if (transfer.canEdit) thread.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu Delete');
   const arrow = node('span', '›');
   arrow.setAttribute('aria-hidden', 'true');
   const label = node('span');
@@ -2111,7 +2111,7 @@ function receiptThread(transfer) {
     entry.dataset.receipt = receipt.id;
     if (receipt.canEdit) {
       entry.tabIndex = 0;
-      entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+      entry.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu ArrowUp ArrowDown Enter Delete');
     }
     entry.append(receiptMessage(receipt));
     if (receipt.canEdit && receiptSelectionTransfer === transfer.id) {
@@ -2199,13 +2199,15 @@ function renderDetail() {
   if (!editableIds.size) resetReceiptSelection();
   $('#receipt-sort-control').hidden = transfer.receipts.length < 2;
   const existingForm = conversation.querySelector('.receipt-form');
+  const focusedReceipt = desktopKeyboard && existingForm?.dataset.transferId === String(transfer.id)
+    && document.activeElement?.matches('.receipt-thread > [data-receipt]') ? document.activeElement.dataset.receipt : null;
   if (existingForm?.dataset.transferId !== String(transfer.id)) receiptSort.value = 'date';
   const preview = transferPreview(transfer, { showPaid: true });
   if (transfer.canEdit) {
     const card = preview.querySelector('.original-message');
     card.dataset.transfer = transfer.id;
     card.tabIndex = 0;
-    card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu');
+    card.setAttribute('aria-keyshortcuts', 'Shift+F10 ContextMenu Delete');
   }
   const registration = createRegistrationControl(transfer);
   const messages = [dateDivider(transfer.created), preview, receiptThread(transfer), registration];
@@ -2218,6 +2220,9 @@ function renderDetail() {
     conversation.replaceChildren(...messages, createReceiptForm(transfer.id));
   }
   updateReceiptSelection();
+  if (focusedReceipt && receiptSelectionTransfer !== transfer.id) {
+    conversation.querySelector('[data-receipt="' + focusedReceipt + '"][tabindex="0"]')?.focus({ preventScroll: true });
+  }
 }
 
 function resetReceiptSelection() {
@@ -3159,12 +3164,10 @@ document.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('resize', () => closeTransferActions(true));
-$('#edit-transfer').addEventListener('click', () => {
-  const row = menuRow;
+function openMessageEdit(row) {
   const action = messageAction(row);
-  closeTransferActions();
-  if (!action) return;
-  row.focus();
+  if (!action || document.querySelector('dialog[open]')) return;
+  row.focus({ preventScroll: true });
   if (action.resource === 'transfers') {
     openTransferForm(action.item);
   } else {
@@ -3172,22 +3175,37 @@ $('#edit-transfer').addEventListener('click', () => {
     receiptEditForm.elements.amount.value = money(action.item.amount, true);
     receiptEditForm.elements.trackingCode.value = action.item.tracking_code;
     $('#receipt-dialog').showModal();
+    if (desktopKeyboard) receiptEditForm.elements.amount.focus({ preventScroll: true });
   }
-});
-$('#delete-transfer').addEventListener('click', () => {
-  const row = menuRow;
+}
+
+function openMessageDelete(row) {
   const action = messageAction(row);
-  closeTransferActions();
-  if (!action) return;
+  if (!action || document.querySelector('dialog[open]') || $('#confirm-delete').disabled) return;
   deleting = action;
   const title = 'حذف ' + action.label;
   $('#delete-title').textContent = title;
   $('#confirm-delete').textContent = title;
+  const amount = money(action.item.amount, true) + ' میلیون تومان';
   $('#delete-description').textContent = action.resource === 'receipts'
-    ? 'این فیش از حواله پنهان می‌شود و جمع فیش‌ها دوباره محاسبه می‌شود.'
-    : 'این حواله و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.';
-  row.focus();
+    ? 'فیش ' + amount + (action.item.tracking_code ? ' (' + action.item.tracking_code + ')' : '')
+      + ' از حواله پنهان می‌شود و جمع فیش‌ها دوباره محاسبه می‌شود.'
+    : 'حوالهٔ ' + amount + ' از ' + action.item.sender + ' به ' + action.item.recipient
+      + ' و فیش‌های آن از دفتر حواله‌ها پنهان می‌شوند.';
+  row.focus({ preventScroll: true });
   $('#delete-dialog').showModal();
+  $('#cancel-delete').focus({ preventScroll: true });
+}
+
+$('#edit-transfer').addEventListener('click', () => {
+  const row = menuRow;
+  closeTransferActions();
+  openMessageEdit(row);
+});
+$('#delete-transfer').addEventListener('click', () => {
+  const row = menuRow;
+  closeTransferActions();
+  openMessageDelete(row);
 });
 const followupDialog = $('#followup-dialog');
 const followupForm = $('#followup-form');
@@ -3248,16 +3266,60 @@ $('#add-followup').addEventListener('click', () => {
   openFollowup('add', action.item);
 });
 
+function handleDetailMessageKeyboard(event) {
+  if (!desktopKeyboard || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey
+      || event.metaKey || event.shiftKey || !canFocusReceiptWithControl() || !actions.hidden
+      || receiptSelectionTransfer === selected) return;
+  const target = event.target;
+  const row = target.closest?.('#conversation .receipt-thread > [data-receipt]');
+  const original = target.closest?.('#conversation .original-message[data-transfer]');
+  // Never delete a focused input or a registration/status control.
+  if (event.key === 'Delete' || event.key === 'Enter') {
+    const active = target === row ? row : target === original && event.key === 'Delete' ? original : null;
+    if (!active || !messageAction(active)) return;
+    event.preventDefault();
+    if (!event.repeat) {
+      if (event.key === 'Delete') openMessageDelete(active);
+      else openMessageEdit(active);
+    }
+    return;
+  }
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  const form = target.closest?.('#conversation .receipt-form');
+  const emptyAmount = form && target === form.elements.amount && !form.elements.amount.value.trim()
+    && !form.elements.trackingCode.value.trim() && !form.querySelector('button[type="submit"]').disabled;
+  if (!emptyAmount && target.closest?.('input, textarea, select, [contenteditable], button, a, summary')) return;
+  if (!row && !original && !emptyAmount && target !== document.body && target !== $('#detail')
+      && target !== $('#conversation')) return;
+  const rows = [...$('#conversation').querySelectorAll('.receipt-thread > [data-receipt][tabindex="0"]')];
+  if (!rows.length) return;
+  event.preventDefault();
+  const direction = event.key === 'ArrowDown' ? 1 : -1;
+  const current = rows.indexOf(row);
+  const next = current < 0 ? (direction < 0 ? rows.at(-1) : rows[0])
+    : rows[Math.max(0, Math.min(rows.length - 1, current + direction))];
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+document.addEventListener('keydown', handleDetailMessageKeyboard);
+
 document.addEventListener('keydown', event => {
   if (!desktopKeyboard || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey
       || event.metaKey || event.shiftKey || !canOpenWithControl() || $('#ledger-filter').open) return;
   const target = event.target;
   const row = target.closest?.('#transfers [data-transfer]');
   if (target.closest?.('input, textarea, select, [contenteditable], button, a, summary') && !target.matches('.thread-link')) return;
-  if (event.key === 'Enter' && row && (target === row || target.matches('.thread-link'))) {
-    event.preventDefault();
-    if (!event.repeat) row.querySelector('.thread-link').click();
-    return;
+  if (row && (target === row || target.matches('.thread-link'))) {
+    if (event.key === 'Delete' && messageAction(row)) {
+      event.preventDefault();
+      if (!event.repeat) openMessageDelete(row);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!event.repeat) row.querySelector('.thread-link').click();
+      return;
+    }
   }
   if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
   const rows = [...transferList.querySelectorAll('[data-transfer]')];
@@ -3816,7 +3878,15 @@ bindForm($('#delete-form'), async () => {
     return;
   }
   if (action.resource === 'receipts') await refreshSavedDetail(action.item.transfer_id);
-  else await loadTransfers();
+  else {
+    if (selected === action.item.id) {
+      selected = null;
+      const url = new URL(location.href);
+      url.searchParams.delete('transfer');
+      history.replaceState(history.state, '', url);
+    }
+    await loadTransfers();
+  }
   (action.resource === 'receipts' ? $('.receipt-form input') : $('#new-transfer'))?.focus();
 });
 bindForm(userForm, async data => {

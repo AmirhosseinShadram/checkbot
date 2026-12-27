@@ -35,7 +35,7 @@ test('desktop transfer fields move up and down without submitting, including bou
 });
 
 test('ledger arrows stay within visible filtered rows and Enter opens exactly once', () => {
-  let active, handler, opened = 0, scrolled = 0;
+  let active, handler, opened = 0, scrolled = 0, deletes = 0;
   const rows = [1, 2, 3].map(id => ({
     id, closest: selector => selector.startsWith('#transfers') ? rows[id - 1] : null,
     matches: () => false, getBoundingClientRect: () => ({ top: 10, bottom: 50 }),
@@ -47,6 +47,7 @@ test('ledger arrows stay within visible filtered rows and Enter opens exactly on
     desktopKeyboard: true, canOpenWithControl: () => true, $: () => ({ open: false }),
     document: { addEventListener: (_, fn) => { handler = fn; } },
     window: { innerHeight: 900 }, transferList: { querySelectorAll: () => rows },
+    messageAction: row => row.id === 2 ? null : {}, openMessageDelete: () => deletes++,
   });
   vm.runInContext(extract("document.addEventListener('keydown', event => {\n  if (!desktopKeyboard", "transferList.addEventListener('click'"), ctx);
   handler(event('ArrowUp', body)); assert.equal(active.id, 3);
@@ -54,8 +55,13 @@ test('ledger arrows stay within visible filtered rows and Enter opens exactly on
   handler(event('ArrowDown', active)); assert.equal(active.id, 3);
   handler(event('ArrowDown', active)); assert.equal(active.id, 3); assert.equal(scrolled, 4);
   handler(event('Enter', active)); handler(event('Enter', active, { repeat: true })); assert.equal(opened, 1);
+  handler(event('Delete', active)); handler(event('Delete', active, { repeat: true })); assert.equal(deletes, 1);
+  handler(event('Delete', rows[1])); assert.equal(deletes, 1);
+  const input = {closest: selector => selector.startsWith('#transfers') ? rows[0] : input, matches: () => false};
+  assert.equal(handler(event('Delete', input)), undefined); assert.equal(deletes, 1);
+  handler(event('Delete', body)); assert.equal(deletes, 1);
   ctx.desktopKeyboard = false;
-  handler(event('ArrowUp', active)); assert.equal(active.id, 3);
+  handler(event('ArrowUp', active)); handler(event('Delete', active)); assert.equal(active.id, 3); assert.equal(deletes, 1);
 });
 
 test('receipt Enter submits directly on desktop and retains mobile description navigation', () => {
