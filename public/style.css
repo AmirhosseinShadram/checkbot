@@ -845,6 +845,7 @@ form, label { display: grid; gap: 7px; }
 form { gap: 12px; }
 .login {
   display: grid;
+  grid-template-rows: 1fr auto;
   place-items: center;
   min-height: 100dvh;
   padding: 24px;
@@ -1424,7 +1425,15 @@ a.menu-row::after {
   font-weight: 700;
 }
 .order-call:hover { background: var(--highlight); }
-.order-company-credit { margin-top: 6px; color: var(--muted); text-align: center; font-size: .8125rem; line-height: 1.8; }
+.company-credit {
+  color: var(--muted);
+  text-align: center;
+  font-size: .75rem;
+  line-height: 1.8;
+  padding: 12px var(--page-gutter);
+  overflow-wrap: anywhere;
+}
+.login > .company-credit { align-self: end; padding-block-end: 0; }
 .chat-launch {
   position: fixed;
   z-index: 2;
