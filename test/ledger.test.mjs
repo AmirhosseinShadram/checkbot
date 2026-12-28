@@ -51,7 +51,9 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
   }
   try {
     await start();
-    assert.match(await (await fetch(base)).text(), /<html lang="fa" dir="rtl">/);
+    const entryHtml = await (await fetch(base)).text();
+    assert.match(entryHtml, /<html lang="fa" dir="rtl">/);
+    assert.doesNotMatch(entryHtml, /startup-splash|apple-touch-startup-image|checkbot-slogan/);
     const dailyModule = await fetch(base + '/daily-receipts.js');
     assert.equal(dailyModule.status, 200);
     assert.match(await dailyModule.text(), /export function dailyReceipts/);
@@ -59,13 +61,6 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(keyboardModule.status, 200);
     assert.match(keyboardModule.headers.get('content-type'), /^text\/javascript/);
     assert.match(await keyboardModule.text(), /export function setupSmartKeyboard/);
-    const splashModule = await fetch(base + '/startup-splash.js');
-    assert.equal(splashModule.status, 200);
-    assert.match(await splashModule.text(), /export function startStartupSplash/);
-    const sloganArt = await fetch(base + '/icons/checkbot-slogan.webp');
-    assert.equal(sloganArt.status, 200);
-    assert.match(sloganArt.headers.get('content-type'), /^image\/webp/);
-    assert.equal(Buffer.from(await sloganArt.arrayBuffer()).subarray(8, 12).toString(), 'WEBP');
     const supportPage = await fetch(base + '/settings/app-order');
     assert.equal(supportPage.status, 200);
     const supportHtml = await supportPage.text();

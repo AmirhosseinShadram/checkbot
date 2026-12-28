@@ -231,3 +231,17 @@ test('guide assets and lifecycle are wired into the existing application', () =>
   assert.equal([...app.matchAll(/sectionGuide\?\.schedule\(\)/g)].length, 2);
   assert.match(app, /function showLogin\(\) \{\s*sectionGuide\?\.reset\(\)/);
 });
+
+test('app opens directly without the promotional startup overlay or native slogan images', () => {
+  const read = path => readFileSync(new URL('../'+path,import.meta.url),'utf8');
+  assert.doesNotMatch(read('public/index.html'), /startup-splash|apple-touch-startup-image|checkbot-slogan/);
+  assert.doesNotMatch(read('public/app.js'), /startupSplash|startStartupSplash/);
+  assert.doesNotMatch(read('public/style.css'), /startup-splash/);
+  assert.doesNotMatch(read('server.mjs'), /startup-splash|checkbot-slogan|\/startup\/\d+x\d+/);
+  const manifest=JSON.parse(read('public/manifest.webmanifest'));
+  assert.equal(manifest.id,'/');
+  assert.equal(manifest.name,'چک‌بات');
+  assert.equal(manifest.start_url,'/');
+  assert.equal(manifest.display,'standalone');
+  assert.match(read('public/app.js'), /api\('me'\).then\(showWorkspace\)/);
+});

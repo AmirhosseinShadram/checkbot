@@ -2062,26 +2062,3 @@ a.change-card:hover { border-color: var(--accent); }
 .trash-restore { justify-self: stretch; min-height: 44px; }
 .trash-pages { display: flex; justify-content: space-between; align-items: center; gap: 7px; margin-top: 14px; }
 .trash-pages button { min-height: 44px; }
-
-/* Static startup artwork: no animation, fading, masking or text placeholder. */
-#startup-splash {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: grid;
-  place-items: center;
-  background: #0b151d;
-}
-.startup-artwork {
-  width: min(100%, 1500px);
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-#startup-splash-art {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 100dvh;
-  object-fit: contain;
-}
