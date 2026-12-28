@@ -3,13 +3,11 @@
 export function startStartupSplash({ doc, win, onFinish = () => {} }) {
   const layer = doc.getElementById('startup-splash');
   const art = doc.getElementById('startup-splash-art');
-  const fallback = doc.getElementById('startup-splash-text');
-  let active = Boolean(layer && art && fallback && !doc.hidden);
+  let active = Boolean(layer && art && !doc.hidden && (!art.complete || art.naturalWidth));
   let timer;
   function showArt() {
     if (!active || !art.complete || !art.naturalWidth) return;
     art.hidden = false;
-    fallback.hidden = true;
   }
   function finish() {
     if (!active) return;
@@ -17,6 +15,7 @@ export function startStartupSplash({ doc, win, onFinish = () => {} }) {
     layer.hidden = true;
     win.clearTimeout(timer);
     art.removeEventListener('load', showArt);
+    art.removeEventListener('error', finish);
     layer.removeEventListener('click', finish);
     doc.removeEventListener('keydown', finish, true);
     doc.removeEventListener('visibilitychange', visibility);
@@ -25,6 +24,7 @@ export function startStartupSplash({ doc, win, onFinish = () => {} }) {
   function visibility() { if (doc.hidden) finish(); }
   if (active) {
     art.addEventListener('load', showArt);
+    art.addEventListener('error', finish);
     layer.addEventListener('click', finish);
     doc.addEventListener('keydown', finish, true);
     doc.addEventListener('visibilitychange', visibility);

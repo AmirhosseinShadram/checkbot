@@ -2063,7 +2063,7 @@ a.change-card:hover { border-color: var(--accent); }
 .trash-pages { display: flex; justify-content: space-between; align-items: center; gap: 7px; margin-top: 14px; }
 .trash-pages button { min-height: 44px; }
 
-/* The opening artwork is independent of page navigation and theme settings. */
+/* Static startup artwork: no animation, fading, masking or text placeholder. */
 #startup-splash {
   position: fixed;
   inset: 0;
@@ -2071,7 +2071,6 @@ a.change-card:hover { border-color: var(--accent); }
   display: grid;
   place-items: center;
   background: #0b151d;
-  animation: startup-splash-fade 1500ms ease-in-out both;
 }
 .startup-artwork {
   width: min(100%, 1500px);
@@ -2085,21 +2084,4 @@ a.change-card:hover { border-color: var(--accent); }
   height: auto;
   max-height: 100dvh;
   object-fit: contain;
-  -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
-  mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
-}
-#startup-splash-text {
-  font-size: clamp(10px, 3.6vw, 48px);
-  font-weight: 700;
-  white-space: nowrap;
-  color: #efc573;
-  text-shadow: 0 2px #936527, 0 4px #332511, 0 7px 8px #000;
-}
-@keyframes startup-splash-fade {
-  0% { opacity: 0; }
-  12%, 78% { opacity: 1; }
-  100% { opacity: 0; pointer-events: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  #startup-splash { animation: none; }
 }
