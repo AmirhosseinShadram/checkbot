@@ -1425,6 +1425,73 @@ a.menu-row::after {
   font-weight: 700;
 }
 .order-call:hover { background: var(--highlight); }
+.order-company-brand {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 7px;
+  padding-block: 5px 12px;
+}
+.order-company-logo {
+  display: block;
+  width: 112px;
+  height: 112px;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 22px;
+  background: #101923;
+}
+.order-company-brand h2 {
+  font-size: clamp(1.125rem, 3.8vw, 1.45rem);
+  overflow-wrap: anywhere;
+}
+.order-company-brand p { font-size: .8125rem; }
+.order-company .order-product {
+  color: var(--text);
+  text-align: center;
+  padding-block: 10px;
+  border-block-start: 1px solid var(--line);
+}
+.order-registry { margin: 0; display: grid; }
+.order-registry > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-block: 10px;
+  border-block-end: 1px solid var(--line);
+}
+.order-registry dt { color: var(--muted); }
+.order-registry dd { margin: 0; color: var(--text); font-weight: 700; }
+.order-official {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 10px 12px;
+  color: var(--accent);
+  text-decoration: none;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-weight: 700;
+}
+.order-official span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.order-official:hover { background: var(--highlight); }
+.order-external { width: 17px; height: 17px; }
+.order-services {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 1.35em;
+  color: var(--muted);
+  line-height: 1.85;
+}
+.order-services li::marker { color: var(--accent); }
+.order-card .order-call { flex-wrap: wrap; border-radius: 12px; }
+.order-card .order-call .order-number { color: var(--order-accent); font-size: .875rem; }
+
 .company-credit {
   color: var(--muted);
   text-align: center;

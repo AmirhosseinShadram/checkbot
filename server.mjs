@@ -233,6 +233,7 @@ const assets = new Map([
   ['/icons/checkbot-180.png', ['icons/checkbot-180.png', 'image/png']],
   ['/icons/checkbot-192.png', ['icons/checkbot-192.png', 'image/png']],
   ['/icons/checkbot-512.png', ['icons/checkbot-512.png', 'image/png']],
+  ['/icons/pishgam-sepid.webp', ['icons/pishgam-sepid.webp', 'image/webp']],
   ['/fonts/Shabnam.woff2', ['fonts/Shabnam.woff2', 'font/woff2']],
   ['/fonts/Shabnam-Bold.woff2', ['fonts/Shabnam-Bold.woff2', 'font/woff2']],
   ['/fonts/Shabnam-LICENSE.txt', ['fonts/Shabnam-LICENSE.txt', 'text/plain']],
