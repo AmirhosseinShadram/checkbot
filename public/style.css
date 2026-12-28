@@ -908,7 +908,7 @@ dialog h2 { font-size: 1rem; }
   text-decoration: none;
 }
 .menu-row .nav-icon { color: var(--accent); }
-a.menu-row::after {
+a.menu-row::after, #open-guide::after {
   content: '';
   width: 7px;
   height: 7px;
@@ -1984,3 +1984,86 @@ a.change-card:hover { border-color: var(--accent); }
 }
 
 .ledger-load-older { justify-self: center; margin: 8px auto; max-width: 100%; }
+
+/* Section guides use their own modal layer and existing theme variables. */
+#section-guide {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  animation: none;
+}
+#section-guide::backdrop { background: transparent; }
+#section-guide.guide-no-spotlight { background: #080f18b8; }
+#guide-spotlight {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 0 0 200vmax #080f18b8;
+}
+#guide-card {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 12px;
+  width: min(435px, calc(100% - 24px));
+  max-height: calc(100% - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 16px 44px #060e18a6;
+}
+#section-guide[data-placement="top"] #guide-card {
+  top: max(12px, env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+}
+#section-guide[data-placement="bottom"] #guide-card {
+  top: auto;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+}
+#section-guide .guide-meta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: .8rem;
+}
+#section-guide .guide-meta:has(> [hidden]):not(:has(> :not([hidden]))) { display: none; }
+#section-guide .guide-copy { display: grid; gap: 8px; }
+#guide-title { font-size: 1.15rem; }
+#guide-description { line-height: 1.8; margin: 0; }
+#guide-keyboard {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bubble);
+  color: var(--accent);
+  font-size: .85rem;
+  line-height: 1.8;
+}
+#section-guide button { min-height: 44px; }
+#guide-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#guide-actions .guide-skip { grid-column: 1 / -1; }
+#guide-options { display: grid; gap: 7px; }
+#guide-options .guide-option { display: grid; gap: 3px; text-align: start; }
+#guide-options small { color: var(--muted); font-weight: normal; }

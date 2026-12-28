@@ -248,6 +248,10 @@
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16m-11-2v4m6-9v4M9 5v4"/></svg>
             <span>تنظیمات</span>
           </a>
+          <button id="open-guide" class="outline menu-row" type="button" aria-haspopup="dialog">
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1.2-1.7 2.7M12 17h.01"/></svg>
+            <span>راهنمای استفاده</span>
+          </button>
           <a id="menu-app-order" class="outline menu-row" href="/settings/app-order">
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 17h2"/></svg>
             <span>درباره ما و پشتیبانی</span>
@@ -456,6 +460,24 @@
     </main>
     <footer class="company-credit">چک‌بات، محصول شرکت نوآوران فناوری پیشگام سپید</footer>
   </div>
+  <dialog id="section-guide" aria-labelledby="guide-title" aria-describedby="guide-description" class="guide-no-spotlight">
+    <div id="guide-spotlight" aria-hidden="true" hidden></div>
+    <section id="guide-card" class="guide-card">
+      <div class="guide-meta"><span id="guide-section"></span><span id="guide-count"></span></div>
+      <div class="guide-copy" aria-live="polite">
+        <h2 id="guide-title"></h2>
+        <p id="guide-description"></p>
+        <p id="guide-keyboard" dir="rtl" hidden></p>
+      </div>
+      <div id="guide-options" class="guide-options" hidden></div>
+      <div id="guide-actions" class="guide-actions">
+        <button id="guide-previous" class="outline" type="button" disabled>قبلی</button>
+        <button id="guide-next" class="primary" type="button" autofocus>بعدی</button>
+        <button id="guide-skip" class="outline guide-skip" type="button">رد کردن آموزش</button>
+      </div>
+      <button id="guide-close-library" class="outline" type="button" hidden>بستن</button>
+    </section>
+  </dialog>
   <dialog id="report-calendar" aria-labelledby="report-calendar-title">
     <header><h2 id="report-calendar-title">انتخاب تاریخ شمسی</h2><button type="button" class="close" aria-label="بستن">×</button></header>
     <div class="calendar-month">
