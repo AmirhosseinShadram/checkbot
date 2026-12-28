@@ -96,11 +96,11 @@ export function replaceWithFullBackup(db, snapshot) {
     if (table === 'daily_checklist' && Array.isArray(rows)) rows = rows.map(row =>
       row && typeof row === 'object' && !Array.isArray(row) ? { completed_by: null, ...row } : row);
     if (table === 'transfers' && Array.isArray(rows)) rows = rows.map(row =>
-      row && typeof row === 'object' && !Array.isArray(row) ? { system_registered: 0, ...row } : row);
+      row && typeof row === 'object' && !Array.isArray(row) ? { system_registered: 0, deleted_by: null, deletion_id: null, ...row } : row);
     if (table === 'receipts' && Array.isArray(rows)) rows = rows.map(row =>
       row && typeof row === 'object' && !Array.isArray(row)
         ? { system_registered: Number(!row.deleted_at && previousRegistration.get(row.transfer_id) === true),
-          registration_checkpoint: 0, ...row } : row).map(row => {
+          registration_checkpoint: 0, deleted_by: null, deletion_id: null, ...row } : row).map(row => {
         if (row && typeof row === 'object' && !Array.isArray(row)) {
           if (![0, 1].includes(row.registration_checkpoint)) throw invalidBackup();
           if (!row.system_registered || row.deleted_at) row.registration_checkpoint = 0;

@@ -121,7 +121,7 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
   const stores = Object.fromEntries(tables.map(table => [table, {
     byId: db.prepare(`SELECT * FROM ${table} WHERE shop_id = ? AND id = ?`),
     byKey: db.prepare(`SELECT * FROM ${table} WHERE shop_id = ? AND backup_key = ?`),
-    restore: db.prepare(`UPDATE ${table} SET deleted_at = NULL WHERE shop_id = ? AND id = ?`),
+    restore: db.prepare(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, deletion_id = NULL WHERE shop_id = ? AND id = ?`),
   }]));
   const insertTransfer = db.prepare(`
     INSERT INTO transfers(shop_id, amount, sender, recipient, baabroo, user_id, created, description, heart_closed, backup_key, imported_author)

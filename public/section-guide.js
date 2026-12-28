@@ -66,6 +66,10 @@ export const sectionGuides = {
     step('#settings a[href="/settings/appearance"]', 'تنظیمات برنامه', 'تم و اندازه فونت را متناسب با نیاز خود تغییر دهید.'),
     step('#open-guide', 'مشاهده مجدد آموزش', 'هر زمان لازم بود، از این دکمه آموزش هر بخش را دوباره باز کنید.'),
   ] },
+  trash: { label: 'سطل زباله', path: '/trash', roles: ['admin'], steps: [
+    step('#trash-list .trash-card, #trash-title', 'حذف‌های اخیر', 'حواله‌ها و فیش‌های حذف‌شده تا ۳۰ روز در این بخش قابل بازیابی‌اند؛ نام حذف‌کننده و مهلت بازیابی مشخص است.'),
+    step('#trash-list .trash-restore, #trash-refresh', 'بازیابی امن', 'حواله و فیش‌های همراه آن یا فیشی از یک حواله فعال را با تأیید بازیابی کنید. ثبت حسابداری فیش بازیابی‌شده را دوباره بررسی کنید.'),
+  ] },
   'appearance-settings': { label: 'تنظیمات ظاهر', path: '/settings/appearance', steps: [
     step('#appearance-settings fieldset.appearance:not(.text-size)', 'تم روز و شب', 'ظاهر روشن یا تیره را انتخاب کنید. انتخاب در همین مرورگر حفظ می‌شود.'),
     step('#appearance-settings fieldset.text-size', 'اندازه فونت', 'فونت را کوچک، متوسط یا بزرگ کنید تا اطلاعات راحت‌تر خوانده شوند.'),

@@ -11,6 +11,7 @@ import { dailyReceipts } from './public/daily-receipts.js';
 import { configureBackup, ensureRegistrationCheckpoints, restoreBackup, validateBackup } from './backup-store.mjs';
 import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
 import { migrateShops } from './shop-schema.mjs';
+import { configureTrash, markTrash, listTrash, restoreTrash } from './trash-store.mjs';
 
 const database = process.env.CHECKBOT_DB || 'data/checkbot.sqlite';
 mkdirSync(dirname(database), { recursive: true });
@@ -147,6 +148,7 @@ try {
     ensureRegistrationCheckpoints(db);
   }
   configureBackup(db);
+  configureTrash(db);
   const createFollowups = `
     CREATE TABLE IF NOT EXISTS transfer_followups (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -216,7 +218,7 @@ function sessionCookie(response, token, lifetime = cookieLifetime) {
 }
 const development = process.argv.includes('--dev');
 const revision = development ? randomBytes(12).toString('hex') : '';
-const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/list', '/section-5', '/section-5/day', '/chat', '/changes', '/backup', '/follow-ups']);
+const workspacePages = new Set(['/shops', '/users', '/contacts', '/settings', '/settings/appearance', '/settings/system-backup', '/settings/app-order', '/reports', '/list', '/section-5', '/section-5/day', '/chat', '/changes', '/backup', '/follow-ups', '/trash']);
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
@@ -698,6 +700,8 @@ function transferRows(user, onlyFollowed = false, transferId = null) {
     WHERE t.shop_id = ? AND t.deleted_at IS NULL ${followed} ${specific} ORDER BY t.id DESC
   `, ...params);
   const byId = new Map(transfers.map(transfer => {
+    delete transfer.deleted_by;
+    delete transfer.deletion_id;
     transfer.receipts = [];
     transfer.canEdit = true;
     transfer.reactions = transfer.heart_closed ? ['fire'] : [];
@@ -708,6 +712,8 @@ function transferRows(user, onlyFollowed = false, transferId = null) {
     JOIN transfers t ON r.transfer_id = t.id
     WHERE r.shop_id = ? AND t.shop_id = r.shop_id AND r.deleted_at IS NULL AND t.deleted_at IS NULL ${followed} ${specific} ORDER BY r.id
   `, ...params)) {
+    delete receipt.deleted_by;
+    delete receipt.deletion_id;
     receipt.canEdit = true;
     byId.get(receipt.transfer_id)?.receipts.push(receipt);
   }
@@ -1187,6 +1193,7 @@ function publishLiveMutation(request, path, result) {
   const transferId = path === '/api/transfers' ? result?.id
     : transferPath ? Number(transferPath[1])
     : receiptsPath ? request.liveTransferId
+    : path === '/api/trash/restore' ? result?.transferId
     : path === '/api/reactions' ? request.liveData?.id
     : followupPath ? (request.liveData?.transferId || request.liveTransferId) : null;
   if (!transferId) return;
@@ -1306,6 +1313,29 @@ async function route(request, response, path) {
     const followup = path.match(/^\/api\/follow-ups\/(\d+)$/);
     if (receipt) request.liveTransferId = get('SELECT transfer_id FROM receipts WHERE id = ? AND shop_id = ?', Number(receipt[1]), shop)?.transfer_id;
     if (followup) request.liveTransferId = get('SELECT f.transfer_id FROM transfer_followups f JOIN transfers t ON t.id = f.transfer_id WHERE f.id = ? AND t.shop_id = ?', Number(followup[1]), shop)?.transfer_id;
+  }
+  if (path === '/api/trash' || path === '/api/trash/restore') {
+    if (user.role !== 'admin') fail(403, 'سطل زباله فقط در دسترس ادمین مغازه است.');
+    if (path === '/api/trash' && method === 'GET') {
+      const page = new URL(request.url, 'http://localhost').searchParams.get('page') ?? '0';
+      if (!/^\d{1,5}$/.test(page)) fail(400, 'شماره صفحه نامعتبر است.');
+      return listTrash(db, shop, Number(page));
+    }
+    if (path === '/api/trash/restore' && method === 'POST') {
+      const data = await authorizedBody();
+      const current = requireSession(session);
+      if (current.role !== 'admin' || current.shop_id !== shop) fail(403, 'دسترسی به بازیابی مجاز نیست.');
+      return transaction(() => {
+        const { transfer, amount, kind } = restoreTrash(db, shop, data);
+        recordChange(current, kind === 'transfer' ? 'transfer-restored' : 'receipt-restored', transfer, amount);
+        if (kind === 'receipt') {
+          const after = receiptPaidTotal(shop, transfer.id) - BigInt(transfer.amount);
+          recordOverpaymentIncrease(current, transfer, after - BigInt(amount), after, 'پس از بازیابی فیش');
+        }
+        return { transferId: transfer.id };
+      });
+    }
+    fail(404, 'این مسیر پیدا نشد.');
   }
   if (path === '/api/daily-checklist') {
     if (method === 'GET') return cachedChecklist(user, checklistDay(new URL(request.url, 'http://localhost').searchParams.get('day')));
@@ -1538,7 +1568,7 @@ async function route(request, response, path) {
       const transfer = get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', id, shop);
       if (!transfer) fail(404, 'حواله پیدا نشد.');
       if (method === 'DELETE') {
-        run('UPDATE transfers SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+        markTrash(db, 'transfer', id, user, now());
         recordChange(user, 'transfer-deleted', transfer, transfer.amount);
       } else {
         const [value, sender, description, recipient] = transferFields(data, transfer);
@@ -1578,7 +1608,7 @@ async function route(request, response, path) {
         .filter(receipt => selectedIds.has(receipt.id));
       if (receipts.length !== selectedIds.size) fail(409, 'فهرست فیش‌ها تغییر کرده است. حواله را دوباره باز کنید.');
       const deletedAt = now();
-      for (const receipt of receipts) run('UPDATE receipts SET deleted_at = ? WHERE id = ? AND shop_id = ?', deletedAt, receipt.id, shop);
+      for (const receipt of receipts) markTrash(db, 'receipt', receipt.id, user, deletedAt);
       const earliestRegistered = receipts.find(receipt => receipt.system_registered);
       if (earliestRegistered) {
         run(`UPDATE receipts SET system_registered = 0, registration_checkpoint = 0 WHERE transfer_id = ? AND shop_id = ?
@@ -1600,7 +1630,7 @@ async function route(request, response, path) {
       const transfer = receipt && get('SELECT * FROM transfers WHERE id = ? AND shop_id = ? AND deleted_at IS NULL', receipt.transfer_id, shop);
       if (!transfer) fail(404, 'فیش پیدا نشد.');
       if (method === 'DELETE') {
-        run('UPDATE receipts SET deleted_at = ? WHERE id = ? AND shop_id = ?', now(), id, shop);
+        markTrash(db, 'receipt', id, user, now());
         recordChange(user, 'receipt-deleted', transfer, receipt.amount);
       } else {
         const value = data.amount === undefined ? receipt.amount : amount(data.amount);

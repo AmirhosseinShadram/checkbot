@@ -11,6 +11,7 @@ const searchFields = {
 const createButtons = { users: '#new-user', shops: '#new-shop' };
 const rowGroups = {
   checklist: ['.daily-checklist-row', ':scope > button'],
+  trash: ['.trash-card', ':scope > .trash-restore'],
   users: ['#user-list > .person', ':scope > .person-controls > button'],
   shops: ['#shop-list .person', ':scope > .person-controls > button, :scope > .shop-accountants > summary'],
   backup: ['.backup-screen-entry', ':scope > .backup-transfer-link, :scope > details > summary'],
@@ -209,6 +210,9 @@ export function setupSmartKeyboard({ doc, win, getPage, getOverlay, receiptSelec
     } else if (element.matches('.report-day[data-day]')) {
       selector = '.report-day[data-day]';
       key = item => item.dataset.day;
+    } else if (page.id === 'trash' && element.matches('button[data-trash-key]')) {
+      selector = 'button[data-trash-key]';
+      key = item => item.dataset.trashKey;
     } else if (page.id === 'users' && element.matches('button[data-user-action]')) {
       selector = 'button[data-user-action]';
       key = item => JSON.stringify([item.closest('[data-user-id]')?.dataset.userId, item.dataset.userAction]);

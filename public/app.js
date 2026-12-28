@@ -73,6 +73,7 @@ const liveKinds = new Set();
 const workspace = $('#workspace');
 let smartKeyboard;
 let sectionGuide;
+let trashPage = 0, trashSequence = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 // Page changes from a touch screen should not place a focus ring around the new page.
 let touchNavigation = matchMedia('(pointer: coarse)').matches;
@@ -108,6 +109,7 @@ const routes = new Map([
   ['/follow-ups', 'followups'],
   ['/changes', 'changes'],
   ['/settings', 'settings'],
+  ['/trash', 'trash'],
   ['/settings/appearance', 'appearance-settings'],
   ['/settings/system-backup', 'system-backup'],
   ['/users', 'users'],
@@ -118,7 +120,7 @@ const superadminPages = new Set(['/shops', '/settings', '/settings/appearance', 
 
 function canOpenWorkspacePage(path) {
   if (workspaceUser?.role === 'superadmin') return superadminPages.has(path);
-  if (path === '/settings/system-backup') return workspaceUser?.role === 'admin';
+  if (path === '/settings/system-backup' || path === '/trash') return workspaceUser?.role === 'admin';
   return routes.has(path) && path !== '/shops';
 }
 const resultBackLabels = new Map([
@@ -492,6 +494,8 @@ function showLogin() {
   workspacePath = null;
   $('#chat-launch').hidden = true;
   $('#changes-list').replaceChildren();
+  trashSequence++; trashPage = 0;
+  $('#trash-list').replaceChildren();
   reportCalendar.clear($('#backup'));
   backup.reset();
   for (const suggestions of backupPartySuggestions) suggestions.close();
@@ -567,6 +571,7 @@ async function showWorkspace(user) {
   shopName.hidden = !user.shop_name;
   $('#manage-users').hidden = !admin;
   $('#shop-backup-link').hidden = !admin;
+  $('#trash-link').hidden = !admin;
   $('#new-user').hidden = !admin;
   $('#users-denied').hidden = admin;
   $('#users-directory').hidden = !admin;
@@ -593,6 +598,7 @@ function loadWorkspacePage(url, signal) {
     case '/section-5/day': return loadReportDay(url.searchParams.get('date'), signal);
     case '/follow-ups': return loadFollowups(signal);
     case '/changes': return loadRecentChanges(signal);
+    case '/trash': return loadTrash(signal, 0);
   }
 }
 
@@ -603,7 +609,7 @@ function showWorkspacePage(url, mode) {
   closeTransferActions();
   $('#ledger-filter').open = false;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-  const menuPage = ['/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup', '/section-5', '/section-5/day'].includes(path);
+  const menuPage = ['/trash', '/users', '/contacts', '/settings/appearance', '/settings/app-order', '/settings/system-backup', '/section-5', '/section-5/day'].includes(path);
   const activePath = workspaceUser.role === 'superadmin'
     ? (path === '/settings' ? '/settings/appearance' : path)
     : (menuPage ? '/settings' : path === '/follow-ups' ? '/' : path);
@@ -1298,6 +1304,73 @@ async function loadRecentChanges(signal) {
   }
   list.replaceChildren(fragment);
   $('#changes-empty').hidden = rows.length > 0;
+}
+
+async function loadTrash(signal, page = trashPage) {
+  const sequence = ++trashSequence;
+  const generation = sessionGeneration;
+  const result = await getPageData('trash?page=' + page, signal);
+  signal?.throwIfAborted();
+  if (sequence !== trashSequence || generation !== sessionGeneration || workspaceUser?.role !== 'admin') return;
+  if (!result.items.length && result.page > 0) return loadTrash(signal, 0);
+  trashPage = result.page;
+  const fragment = document.createDocumentFragment();
+  for (const item of result.items) {
+    const card = node('article', undefined, 'trash-card');
+    const type = item.kind === 'transfer' ? 'حواله' : 'فیش';
+    const heading = node('div', undefined, 'trash-card-heading');
+    heading.append(node('strong', type, 'trash-kind'), node('span', undefined, 'trash-amount'));
+    heading.lastElementChild.append(node('bdi', money(item.amount)), ' ', node('small', 'میلیون تومان'));
+    const subject = node('p', item.sender + ' به ' + item.recipient + (item.description ? ' (' + item.description + ')' : ''));
+    const deletion = new Date(item.deleted_at), expiry = new Date(item.expires_at), original = new Date(item.created);
+    const metadata = node('div', undefined, 'trash-metadata');
+    metadata.append(node('span', 'حذف‌کننده: ' + (item.deleted_by ?? 'ثبت نشده')),
+      node('span', 'ثبت: ' + solarDate.format(original) + '، ' + time.format(original)),
+      node('span', 'حذف: ' + solarDate.format(deletion) + '، ' + time.format(deletion)),
+      node('span', 'مهلت بازیابی: ' + solarDate.format(expiry) + '، ' + time.format(expiry)));
+    card.append(heading, subject, metadata);
+    if (item.kind === 'transfer') card.append(node('small', number.format(item.receipt_count) + ' فیش همراه حواله بازیابی می‌شود.', 'trash-hint'));
+    else {
+      if (item.note) card.append(node('small', 'توضیحات فیش: ' + item.note));
+      if (item.tracking_code) card.append(node('small', 'کد پیگیری: ' + item.tracking_code));
+      if (item.parent_deleted) card.append(node('small', 'ابتدا حواله مربوطه را بازیابی کنید.', 'trash-hint'));
+    }
+    const restore = node('button', 'بازیابی ' + type, 'outline trash-restore');
+    restore.type = 'button';
+    restore.dataset.trashKey = item.kind + ':' + item.id + ':' + item.token;
+    restore.disabled = Boolean(item.parent_deleted);
+    restore.addEventListener('click', async () => {
+      if (restore.disabled || workspacePath !== '/trash' || generation !== sessionGeneration) return;
+      restore.disabled = true;
+      let committed = false;
+      try {
+        const description = item.kind === 'transfer'
+          ? 'این حواله و فیش‌های همراه آن به دفتر بازگردند؟'
+          : 'این فیش به حواله بازگردد؟ ثبت در حسابداری از این فیش به بعد باید دوباره بررسی شود.';
+        if (!await confirmStatusChange('بازیابی ' + type, description, 'بازیابی')) return;
+        if (generation !== sessionGeneration || workspacePath !== '/trash' || !restore.isConnected) return;
+        await api('trash/restore', { kind: item.kind, id: item.id, token: item.token });
+        committed = true;
+        if (generation !== sessionGeneration || workspacePath !== '/trash') return;
+        notify(type + ' بازیابی شد.');
+        await loadTrash().catch(() => notify('بازیابی انجام شد؛ برای دریافت دوباره لیست، به‌روزرسانی را بزنید.'));
+        $('#trash-refresh').focus({ preventScroll: true });
+      } catch (issue) {
+        if (generation === sessionGeneration && workspacePath === '/trash') {
+          notify(issue.message);
+          if ([404, 409].includes(issue.status)) await loadTrash().catch(() => {});
+        }
+      } finally { restore.disabled = committed || Boolean(item.parent_deleted); }
+    });
+    card.append(restore);
+    fragment.append(card);
+  }
+  $('#trash-list').replaceChildren(fragment);
+  $('#trash-empty').hidden = result.items.length > 0;
+  $('#trash-pages').hidden = !result.more && trashPage === 0;
+  $('#trash-prev').disabled = trashPage === 0;
+  $('#trash-next').disabled = !result.more;
+  $('#trash-page-number').textContent = 'صفحه ' + number.format(trashPage + 1);
 }
 
 function groupDailyTransfers(rows) {
@@ -3640,6 +3713,7 @@ async function flushLiveUpdates() {
       else if (path === '/section-5/day') await loadReportDay(new URL(location.href).searchParams.get('date'), signal);
       else if (path === '/follow-ups') await loadFollowups(signal);
       else if (path === '/changes') await loadRecentChanges(signal);
+      else if (path === '/trash') await loadTrash(signal);
       else if (path === '/users' && workspaceUser.role === 'admin') await loadUsers(signal);
       if (['/', '/backup', '/reports', '/contacts'].includes(path)) await loadContacts(signal);
     } else {
@@ -3668,6 +3742,7 @@ async function flushLiveUpdates() {
           }
         } else if (path === '/follow-ups') await loadFollowups(signal);
         else if (path === '/changes') await loadRecentChanges(signal);
+      else if (path === '/trash') await loadTrash(signal);
       }
       if (path === '/list') {
         if (checklist && checklist.day === checklistShownDay && !updates.size) {
@@ -3960,6 +4035,14 @@ $('#changes-refresh').addEventListener('click', async () => {
   try { await loadRecentChanges(); } catch (issue) { notify(issue.message); }
   finally { button.disabled = false; }
 });
+for (const [id, delta] of [['trash-refresh', 0], ['trash-prev', -1], ['trash-next', 1]]) {
+  $('#' + id).addEventListener('click', async () => {
+    if (workspacePath !== '/trash' || liveBusy || navigation) return;
+    const generation = sessionGeneration;
+    try { await loadTrash(undefined, Math.max(0, trashPage + delta)); }
+    catch (issue) { if (generation === sessionGeneration && workspacePath === '/trash') notify(issue.message); }
+  });
+}
 // New desktop shortcuts are registered last, preserving all existing handlers.
 if (desktopKeyboard) {
   for (const id of ['new-user', 'new-shop']) {

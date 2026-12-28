@@ -2067,3 +2067,14 @@ a.change-card:hover { border-color: var(--accent); }
 #guide-options { display: grid; gap: 7px; }
 #guide-options .guide-option { display: grid; gap: 3px; text-align: start; }
 #guide-options small { color: var(--muted); font-weight: normal; }
+
+.trash-list { display: grid; gap: 10px; margin-top: 14px; }
+.trash-card { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); background: var(--bubble); border-radius: 12px; overflow-wrap: anywhere; }
+.trash-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.trash-kind { color: var(--accent); }
+.trash-amount { color: var(--gold); font-weight: bold; }
+.trash-metadata { display: grid; gap: 4px; color: var(--muted); font-size: .8rem; }
+.trash-hint { color: var(--accent); }
+.trash-restore { justify-self: stretch; min-height: 44px; }
+.trash-pages { display: flex; justify-content: space-between; align-items: center; gap: 7px; margin-top: 14px; }
+.trash-pages button { min-height: 44px; }

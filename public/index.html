@@ -226,6 +226,10 @@
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 19v-1a6 5 0 0 1 12 0v1m1-14a3 3 0 0 1 0 6m2 3a5 4 0 0 1 3 4v1"/></svg>
             <span>مدیریت کاربران</span>
           </a>
+          <a id="trash-link" class="outline menu-row" href="/trash" hidden>
+            <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/></svg>
+            <span>سطل زباله</span>
+          </a>
           <a id="shop-backup-link" class="outline menu-row" href="/settings/system-backup" hidden>
             <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3v11m-4-4 4 4 4-4M5 13l-2 3v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3l-2-3M3 17h18"/></svg>
             <span>بک‌آپ مغازه</span>
@@ -262,6 +266,18 @@
         <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5m5-12 4 4-4 4m4-4H9"/></svg>
         <span>خروج از حساب</span>
       </button>
+    </main>
+    <main id="trash" class="settings trash-page" aria-labelledby="trash-title" hidden>
+      <a class="users-back back-control" href="/settings"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg><span dir="rtl">منو</span></a>
+      <header><h1 id="trash-title">سطل زباله</h1><button id="trash-refresh" class="outline" type="button">به‌روزرسانی</button></header>
+      <p class="user-empty">حواله‌ها و فیش‌های حذف‌شده تا ۳۰ روز قابل بازیابی هستند.</p>
+      <p id="trash-empty" class="user-empty" role="status" hidden>مورد قابل بازیابی وجود ندارد.</p>
+      <div id="trash-list" class="trash-list"></div>
+      <div id="trash-pages" class="trash-pages" hidden>
+        <button id="trash-prev" class="outline" type="button">صفحه قبل</button>
+        <span id="trash-page-number" role="status"></span>
+        <button id="trash-next" class="outline" type="button">صفحه بعد</button>
+      </div>
     </main>
     <main id="appearance-settings" class="settings" hidden>
       <a class="users-back back-control" href="/settings"><svg class="back-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m7-7-7 7 7 7"/></svg><span dir="rtl">منو</span></a>
