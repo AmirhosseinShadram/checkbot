@@ -14,7 +14,7 @@ const view = rect(0, 0, 360, 700);
 
 test('all application screens, and only authorized lessons, are represented', () => {
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  const pages = [...html.matchAll(/<main id="([^"]+)"/g)].map(m => m[1]).filter(id => id !== 'login');
+  const pages = [...html.matchAll(/<main id="([^"]+)"/g)].map(m => m[1]).filter(id => !['login', 'app-order'].includes(id));
   assert.deepEqual(Object.keys(sectionGuides).sort(), pages.sort());
   for (const guide of Object.values(sectionGuides)) {
     assert.ok(guide.steps.length >= 2);
@@ -30,6 +30,7 @@ test('all application screens, and only authorized lessons, are represented', ()
   assert.equal(canGuide(admin, 'system-backup', canOpenFor(admin.role)), true);
   assert.equal(canGuide(null, 'ledger', () => true), false);
   assert.equal(canGuide(user, 'missing', () => true), false);
+  assert.equal(canGuide(admin, 'app-order', () => true), false);
 });
 
 test('history is versioned per account, role and section without names', () => {

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,8 @@ import { test } from 'node:test';
 
 test('authorized ledger workflow, exact amounts and persistence', { timeout: 15000 }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'checkbot-test-'));
+  const disposable = () => randomBytes(24).toString('hex');
+  const adminPassword = disposable();
   let server;
   let base;
   async function stop() {
@@ -23,7 +26,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
       env: {
         ...process.env, HOST: '127.0.0.1', PORT: '0',
         CHECKBOT_DB: join(folder, 'test.sqlite'), CHECKBOT_ADMIN_USER: 'admin',
-        CHECKBOT_ADMIN_PASSWORD: 'test-password-123', CHECKBOT_SECURE_COOKIE: '0',
+        CHECKBOT_ADMIN_PASSWORD: adminPassword, CHECKBOT_SECURE_COOKIE: '0',
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
@@ -56,6 +59,13 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(keyboardModule.status, 200);
     assert.match(keyboardModule.headers.get('content-type'), /^text\/javascript/);
     assert.match(await keyboardModule.text(), /export function setupSmartKeyboard/);
+    const splashModule = await fetch(base + '/startup-splash.js');
+    assert.equal(splashModule.status, 200);
+    assert.match(await splashModule.text(), /export function startStartupSplash/);
+    const sloganArt = await fetch(base + '/icons/checkbot-slogan.webp');
+    assert.equal(sloganArt.status, 200);
+    assert.match(sloganArt.headers.get('content-type'), /^image\/webp/);
+    assert.equal(Buffer.from(await sloganArt.arrayBuffer()).subarray(8, 12).toString(), 'WEBP');
     const supportPage = await fetch(base + '/settings/app-order');
     assert.equal(supportPage.status, 200);
     const supportHtml = await supportPage.text();
@@ -63,7 +73,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.ok(supportSection);
     assert.match(supportSection, /نوآوران فناوری پیشگام سپید/);
     assert.match(supportSection, /۱۴۰۱۴۴۳۴۷۷۸/);
-    assert.match(supportSection, /href="https:\/\/rrk\.ir\//);
+    assert.doesNotMatch(supportSection, /href="https:\/\/rrk\.ir\//);
     assert.match(supportSection, /href="tel:\+989337526055"/);
     assert.match(supportSection, /src="\/icons\/pishgam-sepid\.webp"/);
     const companyLogo = await fetch(base + '/icons/pishgam-sepid.webp');
@@ -94,9 +104,9 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/contacts', { status: 401 });
     await request('/api/chat/unread', { status: 401 });
     await request('/api/backup/import', { status: 401, data: {} });
-    const admin = await request('/api/login', { data: { username: 'admin', password: 'test-password-123' } });
+    const admin = await request('/api/login', { data: { username: 'admin', password: adminPassword } });
     await request('/api/activity', { cookie: admin.cookie, status: 404 });
-    const credentials = { username: 'ledger.user', password: 'test-password-456' };
+    const credentials = { username: 'ledger.user', password: disposable() };
     const account = { ...credentials, name: 'حسابدار نمونه', role: 'admin' };
     await request('/api/users', { cookie: admin.cookie, data: account, status: 201 });
     await request('/api/users', { cookie: admin.cookie, data: account, status: 409 });
@@ -200,7 +210,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     await request('/api/reactions', { cookie, data: heart, status: 400 });
     const transferHeart = { ...fire, emoji: 'heart' };
     await request('/api/reactions', { cookie, data: transferHeart });
-    const exportLogin = await request('/api/login', { data: { username: 'admin', password: 'test-password-123' } });
+    const exportLogin = await request('/api/login', { data: { username: 'admin', password: adminPassword } });
     const backupHtml = '<!doctype html><meta charset="utf-8"><p>بک‌آپ آزمایشی</p>';
     const filename = 'checkbot-backup-today-2026-12-16.html';
     const prepareDownload = headers => fetch(base + '/api/backup/download', {
@@ -416,7 +426,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(fractionalTransfer.receipts[0].amount, '1');
     await request(historicalPath, { cookie, method: 'PATCH', data: { ...transfer, amount: '١٢٦٫٥٠٠' } });
     await request('/api/receipts/' + fractionalReceipt.id, { cookie, method: 'PATCH', data: { amount: '125.500' } });
-    const newPassword = 'another-test-password-789';
+    const newPassword = disposable();
     await request(userPath + '/password', { cookie: admin.cookie, data: {}, status: 400 });
     await request(userPath + '/password', { cookie: admin.cookie, data: { password: newPassword } });
     await request('/api/me', { cookie, status: 401 });
@@ -433,7 +443,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.equal(retained.amount, '126500000000');
     assert.equal(retained.receipts.length, 1);
     assert.equal(retained.receipts[0].amount, '125500000000');
-    const replacementPassword = 'replacement-test-password-2026';
+    const replacementPassword = disposable();
     const replacementAccount = { username: editedAccount.username, name: 'حسابدار جدید', password: replacementPassword };
     await request('/api/users', { cookie: admin.cookie, data: replacementAccount, status: 201 });
     await request('/api/users', { cookie: admin.cookie, data: replacementAccount, status: 409 });

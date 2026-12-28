@@ -78,10 +78,6 @@ export const sectionGuides = {
     step('#system-backup-export-form input[name="password"]', 'ساخت فایل پشتیبان', 'رمزی حداقل ۱۲ نویسه انتخاب کنید و فایل پشتیبان را ذخیره کنید. رمز را در جای امن نگه دارید؛ برای باز کردن فایل لازم است.'),
     step('#system-backup-restore-form input[name="backup"]', 'بازیابی فایل پشتیبان', 'فایل و رمز آن را وارد کنید. قبل از بازیابی توضیحات همان صفحه را با دقت بخوانید و مطمئن شوید فایل صحیح است.'),
   ] },
-  'app-order': { label: 'درباره ما و پشتیبانی', path: '/settings/app-order', steps: [
-    step('#app-order .order-company-brand', 'آشنایی با شرکت', 'اطلاعات شرکت نوآوران فناوری پیشگام سپید و لینک آگهی رسمی تأسیس در این بخش قرار دارد.'),
-    step('#app-order .order-call', 'ارتباط با پشتیبانی', 'برای دریافت پشتیبانی یا سفارش نرم‌افزار اختصاصی از دکمه تماس استفاده کنید.'),
-  ] },
 };
 
 const format = new Intl.NumberFormat('fa-IR', { useGrouping: false });

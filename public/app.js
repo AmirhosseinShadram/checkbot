@@ -5,6 +5,7 @@ import { createBackup, telegramDownloadBridge } from './backup.js';
 import { dailyReceipts, tomanAmount, millionTomanAmount, dailyReceiptExpression } from './daily-receipts.js';
 import { setupSmartKeyboard } from './smart-keyboard.js';
 import { setupSectionGuide } from './section-guide.js';
+import { startStartupSplash } from './startup-splash.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -72,7 +73,7 @@ const liveKinds = new Set();
 
 const workspace = $('#workspace');
 let smartKeyboard;
-let sectionGuide;
+let sectionGuide, startupSplash;
 let trashPage = 0, trashSequence = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 // Page changes from a touch screen should not place a focus ring around the new page.
@@ -4069,13 +4070,17 @@ sectionGuide = setupSectionGuide({
   getContext: () => workspaceUser && !navigation && !workspace.hidden
     ? { user: workspaceUser, page: screens.find(screen => !screen.hidden)?.id } : null,
   canOpen: canOpenWorkspacePage,
-  busy: () => Boolean(navigation || !actions.hidden || ledgerFilterMenu.open),
+  busy: () => Boolean(startupSplash?.active || navigation || !actions.hidden || ledgerFilterMenu.open),
   navigate: async (guide, { alreadyThere }) => {
     if (!alreadyThere) await navigateWorkspace(new URL(guide.path, location.origin), 'push');
     if (guide.prerequisite && screens.find(screen => !screen.hidden)?.id === guide.prerequisite) {
       notify(guide.prerequisite === 'ledger' ? 'برای مرور آموزش فیش، یکی از حواله‌ها را باز کنید.' : 'برای مرور آموزش گزارش روز، یک تاریخ را انتخاب کنید.');
     }
   },
+});
+startupSplash = startStartupSplash({
+  doc: document, win: window,
+  onFinish: () => { if (workspaceUser && !workspace.hidden) sectionGuide.schedule(); },
 });
 api('me').then(showWorkspace).catch(error => {
   showLogin();
