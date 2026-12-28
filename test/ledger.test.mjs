@@ -60,7 +60,7 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     assert.match(supportSection, /نوآوران فناوری پیشگام سپید/);
     assert.match(supportSection, /۱۴۰۱۴۴۳۴۷۷۸/);
     assert.match(supportSection, /href="https:\/\/rrk\.ir\//);
-    assert.match(supportSection, /href="tel:\+989123399729"/);
+    assert.match(supportSection, /href="tel:\+989337526055"/);
     assert.match(supportSection, /src="\/icons\/pishgam-sepid\.webp"/);
     const companyLogo = await fetch(base + '/icons/pishgam-sepid.webp');
     assert.equal(companyLogo.status, 200);
