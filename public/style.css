@@ -1424,6 +1424,7 @@ a.menu-row::after {
   font-weight: 700;
 }
 .order-call:hover { background: var(--highlight); }
+.order-company-credit { margin-top: 6px; color: var(--muted); text-align: center; font-size: .8125rem; line-height: 1.8; }
 .chat-launch {
   position: fixed;
   z-index: 2;
