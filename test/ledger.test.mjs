@@ -52,6 +52,10 @@ test('authorized ledger workflow, exact amounts and persistence', { timeout: 150
     const dailyModule = await fetch(base + '/daily-receipts.js');
     assert.equal(dailyModule.status, 200);
     assert.match(await dailyModule.text(), /export function dailyReceipts/);
+    const keyboardModule = await fetch(base + '/smart-keyboard.js');
+    assert.equal(keyboardModule.status, 200);
+    assert.match(keyboardModule.headers.get('content-type'), /^text\/javascript/);
+    assert.match(await keyboardModule.text(), /export function setupSmartKeyboard/);
     const supportPage = await fetch(base + '/settings/app-order');
     assert.equal(supportPage.status, 200);
     const supportHtml = await supportPage.text();

@@ -3,6 +3,7 @@ import { contactKey, normalizeDigits, wordPrefixMatch } from './contact-name.js'
 import { setupSolarCalendar } from './solar-calendar.js';
 import { createBackup, telegramDownloadBridge } from './backup.js';
 import { dailyReceipts, tomanAmount, millionTomanAmount, dailyReceiptExpression } from './daily-receipts.js';
+import { setupSmartKeyboard } from './smart-keyboard.js';
 
 const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat('fa-IR');
@@ -69,6 +70,7 @@ const liveTransfers = new Map();
 const liveKinds = new Set();
 
 const workspace = $('#workspace');
+let smartKeyboard;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 // Page changes from a touch screen should not place a focus ring around the new page.
 let touchNavigation = matchMedia('(pointer: coarse)').matches;
@@ -2577,6 +2579,7 @@ function renderUsers() {
   const matches = users.filter(user => contactKey(user.name).includes(query) || user.username.includes(query));
   $('#user-list').replaceChildren(...matches.map(user => {
     const row = node('li', undefined, 'person');
+    row.dataset.userId = String(user.id);
     const identity = node('div', undefined, 'person-identity');
     const admin = user.role === 'admin';
     const avatar = node('span', Array.from(user.name)[0], 'person-avatar');
@@ -2598,6 +2601,7 @@ function renderUsers() {
       ]) {
         const button = node('button', label, label === 'حذف' ? 'outline danger-text' : 'outline');
         button.type = 'button';
+        button.dataset.userAction = label;
         button.setAttribute('aria-label', label + ' حسابدار ' + user.name);
         button.addEventListener('click', action);
         controls.append(button);
@@ -3606,6 +3610,7 @@ async function flushLiveUpdates() {
   liveTransfers.clear(); liveKinds.clear(); liveChecklist = null; liveReset = false;
   const interaction = liveInteractionVersion;
   const anchor = liveScrollAnchor();
+  const keyboardFocus = smartKeyboard?.rememberFocus();
   const receiptAnchor = path === '/' && selected !== null ? receiptSelectionAnchor() : null;
   try {
     if (!path) return;
@@ -3684,6 +3689,7 @@ async function flushLiveUpdates() {
     if (interaction === liveInteractionVersion) {
       if (receiptAnchor) restoreReceiptSelectionAnchor(receiptAnchor);
       else restoreLiveScroll(anchor);
+      smartKeyboard?.restoreFocus(keyboardFocus);
     }
   } catch (issue) {
     if (issue.name !== 'AbortError' && issue.status !== 401 && generation === sessionGeneration) {
@@ -3949,6 +3955,27 @@ $('#changes-refresh').addEventListener('click', async () => {
   try { await loadRecentChanges(); } catch (issue) { notify(issue.message); }
   finally { button.disabled = false; }
 });
+// New desktop shortcuts are registered last, preserving all existing handlers.
+if (desktopKeyboard) {
+  for (const id of ['new-user', 'new-shop']) {
+    const button = $('#' + id);
+    const group = node('span', undefined, 'contact-add-control smart-add-control');
+    const hint = node('kbd', 'Ctrl', 'ctrl-shortcut');
+    hint.dir = 'ltr';
+    hint.setAttribute('aria-hidden', 'true');
+    button.before(group);
+    group.append(hint, button);
+    button.title = button.textContent.trim() + ' — کلید Ctrl';
+    button.setAttribute('aria-keyshortcuts', 'Control');
+  }
+  smartKeyboard = setupSmartKeyboard({
+    doc: document, win: window,
+    getPage: () => !$('#login').hidden ? $('#login')
+      : workspaceUser && !navigation && !workspace.hidden ? screens.find(screen => !screen.hidden) : null,
+    getOverlay: () => !actions.hidden ? actions : ledgerFilterMenu.open ? ledgerFilterMenu : null,
+    receiptSelectionActive: () => selected !== null && receiptSelectionTransfer === selected,
+  });
+}
 api('me').then(showWorkspace).catch(error => {
   showLogin();
   if (error.status !== 401) notify(error.message);

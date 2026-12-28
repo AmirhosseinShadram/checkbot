@@ -227,6 +227,7 @@ const assets = new Map([
   ['/contact-name.js', ['contact-name.js', 'text/javascript']],
   ['/transfer-validation.js', ['transfer-validation.js', 'text/javascript']],
   ['/daily-receipts.js', ['daily-receipts.js', 'text/javascript']],
+  ['/smart-keyboard.js', ['smart-keyboard.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/service-worker.js', ['service-worker.js', 'text/javascript']],

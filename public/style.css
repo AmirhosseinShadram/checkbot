@@ -523,6 +523,16 @@ button.reaction:hover, .reaction:is([aria-pressed="true"], [data-active="true"])
   bottom: calc(var(--bottom-nav) + 33px);
 }
 .contact-add-control { display: inline-flex; align-items: center; gap: 7px; }
+.smart-add-control:has(> button[hidden]) { display: none; }
+#user-list .person:has(> .person-controls > button:focus-visible),
+#shop-list .person:has(> .person-controls > button:focus-visible),
+#daily-checklist-list .daily-checklist-row:has(> button:focus-visible),
+.backup-screen-entry:has(> .backup-transfer-link:focus-visible),
+.report-transfer:has(> .report-transfer-link:focus-visible),
+.followup-entry:has(> .daily-transfer:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .back-control {
   display: flex;
   flex: none;
