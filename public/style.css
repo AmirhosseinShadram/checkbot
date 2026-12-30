@@ -855,7 +855,7 @@ form, label { display: grid; gap: 7px; }
 form { gap: 12px; }
 .login {
   display: grid;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: 1fr;
   place-items: center;
   min-height: 100dvh;
   padding: 24px;
@@ -1486,15 +1486,6 @@ a.menu-row::after, #open-guide::after {
 .order-card .order-call { flex-wrap: wrap; border-radius: 12px; }
 .order-card .order-call .order-number { color: var(--order-accent); font-size: .875rem; }
 
-.company-credit {
-  color: var(--muted);
-  text-align: center;
-  font-size: .75rem;
-  line-height: 1.8;
-  padding: 12px var(--page-gutter);
-  overflow-wrap: anywhere;
-}
-.login > .company-credit { align-self: end; padding-block-end: 0; }
 .chat-launch {
   position: fixed;
   z-index: 2;
