@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { contactKey, normalizeDigits } from './public/contact-name.js';
 import { dailyReceipts } from './public/daily-receipts.js';
-import { configureBackup, ensureRegistrationCheckpoints, restoreBackup, validateBackup } from './backup-store.mjs';
+import { configureBackup, ensureRegistrationCheckpoints, restoreBackup, validateBackup, validateShopContacts, restoreShopContacts } from './backup-store.mjs';
 import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
 import { migrateShops } from './shop-schema.mjs';
 import { configureTrash, markTrash, listTrash, restoreTrash } from './trash-store.mjs';
@@ -1005,12 +1005,14 @@ function requireBackupAccess(session, full) {
 
 function shopBackupSnapshot(user) {
   const rows = transferRows(user);
-  if (!rows.length) fail(400, 'هنوز حواله‌ای برای بک‌آپ این مغازه ثبت نشده است.');
+  const contacts = all('SELECT name, accounting_code AS accountingCode FROM contacts WHERE shop_id = ? AND deleted_at IS NULL ORDER BY id', user.shop_id);
+  if (!rows.length && !contacts.length) fail(400, 'هنوز حواله یا مخاطبی برای بک‌آپ این مغازه ثبت نشده است.');
   const record = row => ({ id: row.id, key: row.backup_key, amount: row.amount, created: row.created, author: row.author });
   return {
     version: 1,
     scope: 'shop-ledger',
     shopId: user.shop_id,
+    contacts,
     transfers: rows.map(transfer => ({
       ...record(transfer), sender: transfer.sender, recipient: transfer.recipient,
       description: transfer.description, baabroo: transfer.baabroo, heartClosed: transfer.heart_closed, systemRegistered: transfer.system_registered,
@@ -1056,8 +1058,13 @@ async function handleBackupFile(request, response, session, { full, restoring })
       if (snapshot?.scope !== 'shop-ledger' || snapshot.shopId !== user.shop_id) {
         fail(400, 'این فایل، بک‌آپ حواله‌های همین مغازه نیست.');
       }
-      const records = validateBackup(snapshot);
-      return transaction(() => restoreBackup(db, records, user));
+      const contacts = validateShopContacts(snapshot);
+      const records = validateBackup(snapshot, { allowEmptyTransfers: Boolean(contacts?.length) });
+      return transaction(() => {
+        const result = restoreBackup(db, records, user);
+        if (contacts !== null) result.contacts = restoreShopContacts(db, contacts, user.shop_id);
+        return result;
+      });
     }
     transaction(() => replaceWithFullBackup(db, snapshot));
     temporaryBackups.clear();

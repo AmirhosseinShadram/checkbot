@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { contactKey } from './public/contact-name.js';
+import { contactKey, normalizeDigits } from './public/contact-name.js';
 
 const tables = ['transfers', 'receipts'];
 
@@ -70,8 +70,8 @@ function record(value, legacy) {
   return { id, key: legacy ? null : key, amount: String(BigInt(amount)), created, author: text(author, 100) };
 }
 
-export function validateBackup(data) {
-  if (![0, 1].includes(data.version) || !Array.isArray(data.transfers) || !data.transfers.length) invalid();
+export function validateBackup(data, { allowEmptyTransfers = false } = {}) {
+  if (![0, 1].includes(data.version) || !Array.isArray(data.transfers) || (!data.transfers.length && !allowEmptyTransfers)) invalid();
   const legacy = data.version === 0;
   const seen = new Set();
   function unique(kind, item) {
@@ -191,6 +191,47 @@ export function restoreBackup(db, transfers, { id: userId, shop_id: shop }) {
       setRegistration.run(0, shop, id);
     }
     ensureRegistrationCheckpoints(db, shop, id);
+  }
+  return counts;
+}
+
+// Contacts are optional in old encrypted shop backups. Never trust a source
+// shop ID, database ID or normalized key from a file; derive keys here.
+export function validateShopContacts(data) {
+  if (!Object.hasOwn(data, 'contacts')) return null;
+  if (!Array.isArray(data.contacts)) invalid();
+  const names = new Set(), codes = new Set();
+  return data.contacts.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) invalid();
+    const name = text(item.name, 100, true).trim();
+    const key = contactKey(name);
+    const code = normalizeDigits(text(item.accountingCode, 30).trim());
+    if (!key || !/^\d{0,30}$/.test(code) || names.has(key) || (code && codes.has(code))) {
+      invalid('نام یا کد حسابداری تکراری یا نامعتبر در مخاطبین فایل پشتیبان وجود دارد.');
+    }
+    names.add(key);
+    if (code) codes.add(code);
+    return { name, key, code };
+  });
+}
+
+// Called within the same transaction as the ledger restore. Name and
+// accounting-code conflicts are left untouched, including a changed code.
+export function restoreShopContacts(db, contacts, shop) {
+  const byName = db.prepare('SELECT accounting_code FROM contacts WHERE shop_id = ? AND name_key = ? AND deleted_at IS NULL');
+  const byCode = db.prepare('SELECT id FROM contacts WHERE shop_id = ? AND accounting_code = ? AND deleted_at IS NULL');
+  const insert = db.prepare('INSERT INTO contacts(shop_id, name, name_key, accounting_code) VALUES (?, ?, ?, ?)');
+  const counts = { added: 0, existing: 0, skipped: 0 };
+  for (const { name, key, code } of contacts) {
+    const current = byName.get(shop, key);
+    if (current) {
+      counts[current.accounting_code === code ? 'existing' : 'skipped']++;
+    } else if (code && byCode.get(shop, code)) {
+      counts.skipped++;
+    } else {
+      insert.run(shop, name, key, code);
+      counts.added++;
+    }
   }
   return counts;
 }

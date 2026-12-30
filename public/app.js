@@ -623,7 +623,7 @@ function showWorkspacePage(url, mode) {
     $('#system-backup-title').textContent = full ? 'بک‌آپ کامل' : 'بک‌آپ مغازه';
     $('#system-backup-description').textContent = full
       ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها، تاریخچه و پیام‌های قبلی در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.'
-      : 'حواله‌ها و فیش‌های این مغازه در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند.';
+      : 'حواله‌ها، فیش‌ها و مخاطبین فعال این مغازه همراه کد حسابداری در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند.';
     $('#shop-restore-description').hidden = full;
     $('#system-backup-confirm-label').hidden = !full;
     $('#system-backup-confirm-label input').required = full;
@@ -3907,9 +3907,12 @@ bindForm(fullRestoreForm, () => api(backupEndpoint('restore'), new FormData(full
   if (workspaceUser.role === 'admin') {
     const transfers = result.transfers.added + result.transfers.restored;
     const receipts = result.receipts.added + result.receipts.restored;
-    notify(transfers || receipts
-      ? `${number.format(transfers)} حواله و ${number.format(receipts)} فیش به دفتر اضافه یا بازیابی شدند.`
-      : 'همهٔ حواله‌ها و فیش‌های این فایل از قبل در دفتر وجود دارند.');
+    const contacts = result.contacts;
+    let message = transfers || receipts || contacts?.added
+      ? `${number.format(transfers)} حواله و ${number.format(receipts)} فیش${contacts ? ' و ' + number.format(contacts.added) + ' مخاطب' : ''} اضافه یا بازیابی شدند.`
+      : 'مورد جدیدی برای بازیابی وجود نداشت.';
+    if (contacts?.skipped) message += ` ${number.format(contacts.skipped)} مخاطب متعارض بدون تغییر باقی ماند.`;
+    notify(message);
     return;
   }
   history.replaceState(null, '', '/shops');
