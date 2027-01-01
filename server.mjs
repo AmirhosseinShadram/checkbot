@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { contactKey, normalizeDigits } from './public/contact-name.js';
 import { dailyReceipts } from './public/daily-receipts.js';
 import { configureBackup, ensureRegistrationCheckpoints, restoreBackup, validateBackup, validateShopContacts, restoreShopContacts } from './backup-store.mjs';
-import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
+import { decodeFullBackup, encodeFullBackup, fullBackupFileLimit, loadBackupKey, readFullBackup, replaceWithFullBackup } from './full-backup.mjs';
 import { migrateShops } from './shop-schema.mjs';
 import { configureTrash, markTrash, listTrash, restoreTrash } from './trash-store.mjs';
 
@@ -1029,11 +1029,10 @@ async function handleBackupFile(request, response, session, { full, restoring })
   fullBackupBusy = true;
   try {
     if (!restoring) {
-      const { password: secret } = await body(request);
-      password(secret);
+      await body(request);
       const user = requireBackupAccess(session, full);
       const snapshot = transaction(() => full ? readFullBackup(db) : shopBackupSnapshot(user));
-      const file = await encodeFullBackup(snapshot, secret);
+      const file = await encodeFullBackup(snapshot, loadBackupKey(database, { create: true }));
       requireBackupAccess(session, full);
       const filename = `checkbot-${full ? 'full' : 'shop'}-${now().slice(0, 19).replaceAll(':', '-')}.checkbot`;
       response.statusCode = 201;
@@ -1048,11 +1047,10 @@ async function handleBackupFile(request, response, session, { full, restoring })
     catch { fail(400, 'فایل پشتیبان خوانده نشد.'); }
     if (full && upload.get('confirm') !== 'yes') fail(400, 'جایگزینی اطلاعات فعلی را تأیید کنید.');
     const file = upload.get('backup');
-    const secret = password(upload.get('password'));
     if (!(file instanceof File) || !file.size) fail(400, 'فایل پشتیبان را انتخاب کنید.');
     if (file.size > fullBackupFileLimit) fail(413, 'حجم فایل پشتیبان از ۳۰ مگابایت بیشتر است.');
     requireBackupAccess(session, full);
-    const snapshot = await decodeFullBackup(Buffer.from(await file.arrayBuffer()), secret);
+    const snapshot = await decodeFullBackup(Buffer.from(await file.arrayBuffer()), loadBackupKey(database));
     const user = requireBackupAccess(session, full);
     if (!full) {
       if (snapshot?.scope !== 'shop-ledger' || snapshot.shopId !== user.shop_id) {

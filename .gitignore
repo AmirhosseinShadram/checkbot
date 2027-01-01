@@ -1,2 +1,6 @@
 data/
 node_modules/
+
+# Server-managed backup encryption key (including temporary copies)
+*.backup-key
+*.backup-key.*

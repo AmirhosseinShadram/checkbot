@@ -1,12 +1,13 @@
 import { ensureRegistrationCheckpoints } from './backup-store.mjs';
-import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from 'node:crypto';
 import { promisify } from 'node:util';
+import { readFileSync, statSync, mkdtempSync, writeFileSync, linkSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { gzip, gunzip } from 'node:zlib';
 
-const deriveKey = promisify(scrypt);
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const header = Buffer.from('CHECKBOT1');
+const header = Buffer.from('CHECKBOT2');
 const saltLength = 16;
 const ivLength = 12;
 const tagLength = 16;
@@ -28,6 +29,41 @@ function invalidBackup() {
   return failure(400, 'فایل پشتیبان نامعتبر است یا با این نسخهٔ چک‌بات سازگار نیست.');
 }
 
+// The server key is separate from the database and never included in a backup.
+export function loadBackupKey(database, { create = false } = {}) {
+  const path = database + '.backup-key';
+  function read() {
+    const stats = statSync(path);
+    if (!stats.isFile() || stats.size !== 32 || (process.platform !== 'win32' && (stats.mode & 0o077))) {
+      throw failure(503, 'کلید پشتیبان نامعتبر است یا مجوز فایل آن امن نیست. با مدیر سرور تماس بگیرید.');
+    }
+    const key = readFileSync(path);
+    if (key.length !== 32) throw failure(503, 'کلید پشتیبان نامعتبر است.');
+    return key;
+  }
+  try { return read(); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    if (!create) throw failure(400, 'کلید پشتیبان این سرور پیدا نشد. با مدیر سرور تماس بگیرید.');
+  }
+  // Publish a complete private key atomically; never replace an existing key.
+  const directory = mkdtempSync(path + '.tmp-');
+  try {
+    const temporary = join(directory, 'key');
+    writeFileSync(temporary, randomBytes(32), { mode: 0o600, flag: 'wx', flush: true });
+    try { linkSync(temporary, path); }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
+    return read();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function deriveKey(serverKey, salt) {
+  if (!Buffer.isBuffer(serverKey) || serverKey.length !== 32) throw failure(503, 'کلید پشتیبان نامعتبر است.');
+  return Buffer.from(hkdfSync('sha256', serverKey, salt, header, 32));
+}
+
 export function readFullBackup(db) {
   return {
     version: 1,
@@ -35,7 +71,7 @@ export function readFullBackup(db) {
   };
 }
 
-export async function encodeFullBackup(snapshot, password) {
+export async function encodeFullBackup(snapshot, serverKey) {
   const json = Buffer.from(JSON.stringify(snapshot));
   if (json.length > expandedLimit) throw failure(413, 'حجم اطلاعات برای ساخت فایل پشتیبان این صفحه بیش از حد است.');
   const compressed = await compress(json);
@@ -44,18 +80,21 @@ export async function encodeFullBackup(snapshot, password) {
   }
   const salt = randomBytes(saltLength);
   const iv = randomBytes(ivLength);
-  const key = await deriveKey(password, salt, 32);
+  const key = deriveKey(serverKey, salt);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(header);
   const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
   return Buffer.concat([header, salt, iv, cipher.getAuthTag(), ciphertext]);
 }
 
-export async function decodeFullBackup(file, password) {
+export async function decodeFullBackup(file, serverKey) {
+  if (file.subarray(0, header.length).equals(Buffer.from('CHECKBOT1'))) {
+    throw failure(400, 'این فایل متعلق به نسخهٔ قدیمیِ بک‌آپ با رمز دستی است و در این نسخه قابل بازیابی نیست.');
+  }
   if (file.length <= fileOverhead || !file.subarray(0, header.length).equals(header)) throw invalidBackup();
   const saltEnd = header.length + saltLength;
   const ivEnd = saltEnd + ivLength;
-  const key = await deriveKey(password, file.subarray(header.length, saltEnd), 32);
+  const key = deriveKey(serverKey, file.subarray(header.length, saltEnd));
   const decipher = createDecipheriv('aes-256-gcm', key, file.subarray(saltEnd, ivEnd));
   decipher.setAAD(header);
   decipher.setAuthTag(file.subarray(ivEnd, fileOverhead));
@@ -63,7 +102,7 @@ export async function decodeFullBackup(file, password) {
   try {
     compressed = Buffer.concat([decipher.update(file.subarray(fileOverhead)), decipher.final()]);
   } catch {
-    throw failure(400, 'رمز فایل اشتباه است یا فایل آسیب دیده است.');
+    throw failure(400, 'فایل آسیب دیده است یا با کلید پشتیبان این سرور سازگار نیست.');
   }
   try {
     return JSON.parse((await decompress(compressed, { maxOutputLength: expandedLimit })).toString('utf8'));

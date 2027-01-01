@@ -622,8 +622,8 @@ function showWorkspacePage(url, mode) {
     const full = workspaceUser.role === 'superadmin';
     $('#system-backup-title').textContent = full ? 'بک‌آپ کامل' : 'بک‌آپ مغازه';
     $('#system-backup-description').textContent = full
-      ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها، تاریخچه و پیام‌های قبلی در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود.'
-      : 'حواله‌ها، فیش‌ها و مخاطبین فعال این مغازه همراه کد حسابداری در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند.';
+      ? 'اطلاعات همهٔ مغازه‌ها، حساب‌ها، مخاطبین، حواله‌ها، فیش‌ها، تاریخچه و پیام‌های قبلی در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شود؛ بدون نیاز به وارد کردن رمز.'
+      : 'حواله‌ها، فیش‌ها و مخاطبین فعال این مغازه همراه کد حسابداری در یک فایل فشرده و رمزگذاری‌شده ذخیره می‌شوند؛ بدون نیاز به وارد کردن رمز.';
     $('#shop-restore-description').hidden = full;
     $('#system-backup-confirm-label').hidden = !full;
     $('#system-backup-confirm-label input').required = full;
@@ -3882,14 +3882,15 @@ $('#logout').addEventListener('click', logout);
 $('#shop-logout').addEventListener('click', logout);
 const fullBackupLink = $('#system-backup-download-link');
 const backupEndpoint = action => (workspaceUser.role === 'superadmin' ? 'system-backup/' : 'shop-backup/') + action;
-bindForm($('#system-backup-export-form'), data => {
+bindForm($('#system-backup-export-form'), () => {
   $('#system-backup-download').hidden = true;
-  return api(backupEndpoint('export'), data);
-}, ({ path, filename }) => {
+  return api(backupEndpoint('export'), {});
+}, async ({ path, filename }) => {
   fullBackupLink.href = path;
   fullBackupLink.download = filename;
   $('#system-backup-download').hidden = false;
   fullBackupLink.focus();
+  fullBackupLink.click();
 });
 fullBackupLink.addEventListener('click', event => {
   const telegram = telegramDownloadBridge();
@@ -3903,7 +3904,7 @@ fullBackupLink.addEventListener('click', event => {
   telegram.open(fullBackupLink.href);
 });
 const fullRestoreForm = $('#system-backup-restore-form');
-bindForm(fullRestoreForm, () => api(backupEndpoint('restore'), new FormData(fullRestoreForm)), result => {
+bindForm(fullRestoreForm, () => api(backupEndpoint('restore'), new FormData(fullRestoreForm)), async result => {
   if (workspaceUser.role === 'admin') {
     const transfers = result.transfers.added + result.transfers.restored;
     const receipts = result.receipts.added + result.receipts.restored;
