@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,6 @@ test('shop backup restores contacts safely, including contact-only and legacy ba
   const random = () => randomBytes(16).toString('hex');
   const adminUser = random(), rootUser = random(), clerkUser = random(), otherUser = random();
   const adminPassword = random(), rootPassword = random();
-  const keyPath = join(directory, 'test.sqlite.backup-key');
   const server = spawn(process.execPath, ['server.mjs'], {
     env: {
       ...process.env, HOST: '127.0.0.1', PORT: '0',
@@ -69,8 +68,7 @@ test('shop backup restores contacts safely, including contact-only and legacy ba
     await remove((await add('حذف شده', '77')).id);
     await add('مخاطب مغازه دوم', '0012', other);
     const file = await exportFile();
-    const fileKey = await readFile(keyPath);
-    const snapshot = await decodeFullBackup(file, fileKey);
+    const snapshot = await decodeFullBackup(file);
     assert.deepEqual(snapshot.transfers, []);
     assert.deepEqual(pairs(snapshot.contacts), { 'علی کیانی': '0012', 'مریم': '2', 'رضا': '3', 'ناصر': '' });
     await request('/api/shop-backup/export', { cookie: clerk, data: {}, status: 403 });
@@ -89,16 +87,16 @@ test('shop backup restores contacts safely, including contact-only and legacy ba
     assert.deepEqual(pairs(await list(other)), { 'مخاطب مغازه دوم': '0012' });
     const transfer = await (await request('/api/transfers', { cookie: admin, data: { amount: '100', sender: 'علی', recipient: 'مریم' }, status: 201 })).json();
     await request('/api/transfers/' + transfer.id + '/receipts', { cookie: admin, data: { amount: '40' }, status: 201 });
-    const ledger = await decodeFullBackup(await exportFile(), fileKey);
+    const ledger = await decodeFullBackup(await exportFile());
     await request('/api/transfers/' + transfer.id, { cookie: admin, method: 'DELETE', data: {} });
     // Invalid contacts must be rejected before any ledger changes.
     const invalid = structuredClone(ledger);
     invalid.contacts.push({ name: 'علي كياني', accountingCode: '123' });
-    await restore(await encodeFullBackup(invalid, fileKey), admin, 400);
+    await restore(await encodeFullBackup(invalid), admin, 400);
     assert.deepEqual(await (await request('/api/transfers', { cookie: admin })).json(), []);
     assert.deepEqual(pairs(await list()), expected);
     delete ledger.contacts;
-    const legacy = await restore(await encodeFullBackup(ledger, fileKey));
+    const legacy = await restore(await encodeFullBackup(ledger));
     assert.equal(legacy.transfers.restored, 1);
     assert.equal(legacy.contacts, undefined);
     const restored = await (await request('/api/transfers', { cookie: admin })).json();

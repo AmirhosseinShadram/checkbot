@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile, stat, rename } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,12 +8,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decodeFullBackup, encodeFullBackup } from '../full-backup.mjs';
 
-test('only the superadmin can export and restore a complete encrypted snapshot atomically', { timeout: 15000 }, async () => {
+test('only the superadmin can export and restore a complete portable snapshot atomically', { timeout: 15000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'checkbot-full-backup-test-'));
   const adminPassword = randomBytes(16).toString('hex');
   const superPassword = randomBytes(16).toString('hex');
   const keyPath = join(directory, 'test.sqlite.backup-key');
-  let fileKey;
   const server = spawn(process.execPath, ['server.mjs'], {
     env: {
       ...process.env, HOST: '127.0.0.1', PORT: '0',
@@ -109,10 +108,8 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     })).json();
     assert.match(shopFilename, /^checkbot-shop-.+\.checkbot$/);
     const shopFile = Buffer.from(await (await request(shopPath)).arrayBuffer());
-    fileKey = await readFile(keyPath);
-    assert.equal(fileKey.length, 32);
-    if (process.platform !== 'win32') assert.equal((await stat(keyPath)).mode & 0o777, 0o600);
-    const shopSnapshot = await decodeFullBackup(shopFile, fileKey);
+    await assert.rejects(stat(keyPath), { code: 'ENOENT' });
+    const shopSnapshot = await decodeFullBackup(shopFile);
     assert.equal(shopSnapshot.tables, undefined);
     assert.deepEqual(shopSnapshot.transfers.map(row => row.id), [transfer.id]);
     assert.equal(shopSnapshot.transfers[0].systemRegistered, 1);
@@ -135,7 +132,7 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     const attachment = await request(path);
     assert.equal(attachment.headers.get('content-disposition'), `attachment; filename="${filename}"`);
     const file = Buffer.from(await attachment.arrayBuffer());
-    const snapshot = await decodeFullBackup(file, fileKey);
+    const snapshot = await decodeFullBackup(file);
     assert.equal(snapshot.tables.sessions, undefined);
     assert.equal(snapshot.tables.users.filter(user => user.username === 'clerk').length, 2);
     assert.equal(snapshot.tables.daily_checklist.length, 1);
@@ -156,14 +153,14 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     delete oldFollowupSnapshot.tables.transfer_followups[0].added_at;
     delete oldFollowupSnapshot.tables.daily_checklist[0].completed_by;
     for (const receipt of oldFollowupSnapshot.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
-    const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot, fileKey);
+    const oldFollowupFile = await encodeFullBackup(oldFollowupSnapshot);
     const legacy = structuredClone(snapshot);
     delete legacy.tables.transfer_followups;
     delete legacy.tables.recent_changes;
     delete legacy.tables.daily_checklist;
     for (const transfer of legacy.tables.transfers) delete transfer.system_registered;
     for (const receipt of legacy.tables.receipts) { delete receipt.system_registered; delete receipt.registration_checkpoint; }
-    const legacyFile = await encodeFullBackup(legacy, fileKey);
+    const legacyFile = await encodeFullBackup(legacy);
 
     await restore(file, { cookie: admin, status: 400, scope: 'shop' });
     await request('/api/transfers/' + transfer.id, { cookie: admin, method: 'DELETE', data: {} });
@@ -180,27 +177,21 @@ test('only the superadmin can export and restore a complete encrypted snapshot a
     await request('/api/contacts', { cookie: admin, data: { name: 'مخاطب تازه' }, status: 201 });
     await restore(file, { cookie: admin, status: 403 });
     await restore(file, { cookie: root, confirm: 'no', status: 400 });
-    await restore(await encodeFullBackup(snapshot, randomBytes(32)), { cookie: root, status: 400 });
-    const oldEnvelope = Buffer.from(file);
-    oldEnvelope.write('CHECKBOT1');
-    await restore(oldEnvelope, { cookie: root, status: 400 });
-    await rename(keyPath, keyPath + '.saved');
-    try {
-      await restore(file, { cookie: root, status: 400 });
-      await assert.rejects(stat(keyPath), { code: 'ENOENT' });
-    } finally {
-      await rename(keyPath + '.saved', keyPath);
+    for (const oldHeader of ['CHECKBOT1', 'CHECKBOT2']) {
+      const oldEnvelope = Buffer.from(file);
+      oldEnvelope.write(oldHeader);
+      await restore(oldEnvelope, { cookie: root, status: 400 });
     }
     const corrupt = Buffer.from(file);
     corrupt[corrupt.length - 1] ^= 1;
     await restore(corrupt, { cookie: root, status: 400 });
     snapshot.tables.receipts[0].transfer_id = 9000;
-    const broken = await encodeFullBackup(snapshot, fileKey);
+    const broken = await encodeFullBackup(snapshot);
     await restore(broken, { cookie: root, status: 400 });
     assert.equal((await (await request('/api/contacts', { cookie: admin })).json()).length, 2);
 
     const restored = await restore(file, { cookie: root });
-    assert.deepEqual(await readFile(keyPath), fileKey);
+    await assert.rejects(stat(keyPath), { code: "ENOENT" });
     assert.match(restored.headers.get('set-cookie'), /Max-Age=0/);
     await request('/api/me', { cookie: root, status: 401 });
     await request('/api/me', { cookie: admin, status: 401 });

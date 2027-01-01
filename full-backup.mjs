@@ -1,17 +1,13 @@
 import { ensureRegistrationCheckpoints } from './backup-store.mjs';
-import { createCipheriv, createDecipheriv, randomBytes, hkdfSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { readFileSync, statSync, mkdtempSync, writeFileSync, linkSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { gzip, gunzip } from 'node:zlib';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const header = Buffer.from('CHECKBOT2');
-const saltLength = 16;
-const ivLength = 12;
-const tagLength = 16;
-const fileOverhead = header.length + saltLength + ivLength + tagLength;
+const header = Buffer.from('CHECKBOT3');
+const checksumLength = 32;
+const fileOverhead = header.length + checksumLength;
 const expandedLimit = 64 * 1024 * 1024;
 export const fullBackupFileLimit = 30 * 1024 * 1024;
 
@@ -29,41 +25,6 @@ function invalidBackup() {
   return failure(400, 'فایل پشتیبان نامعتبر است یا با این نسخهٔ چک‌بات سازگار نیست.');
 }
 
-// The server key is separate from the database and never included in a backup.
-export function loadBackupKey(database, { create = false } = {}) {
-  const path = database + '.backup-key';
-  function read() {
-    const stats = statSync(path);
-    if (!stats.isFile() || stats.size !== 32 || (process.platform !== 'win32' && (stats.mode & 0o077))) {
-      throw failure(503, 'کلید پشتیبان نامعتبر است یا مجوز فایل آن امن نیست. با مدیر سرور تماس بگیرید.');
-    }
-    const key = readFileSync(path);
-    if (key.length !== 32) throw failure(503, 'کلید پشتیبان نامعتبر است.');
-    return key;
-  }
-  try { return read(); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    if (!create) throw failure(400, 'کلید پشتیبان این سرور پیدا نشد. با مدیر سرور تماس بگیرید.');
-  }
-  // Publish a complete private key atomically; never replace an existing key.
-  const directory = mkdtempSync(path + '.tmp-');
-  try {
-    const temporary = join(directory, 'key');
-    writeFileSync(temporary, randomBytes(32), { mode: 0o600, flag: 'wx', flush: true });
-    try { linkSync(temporary, path); }
-    catch (error) { if (error.code !== 'EEXIST') throw error; }
-    return read();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-function deriveKey(serverKey, salt) {
-  if (!Buffer.isBuffer(serverKey) || serverKey.length !== 32) throw failure(503, 'کلید پشتیبان نامعتبر است.');
-  return Buffer.from(hkdfSync('sha256', serverKey, salt, header, 32));
-}
-
 export function readFullBackup(db) {
   return {
     version: 1,
@@ -71,39 +32,28 @@ export function readFullBackup(db) {
   };
 }
 
-export async function encodeFullBackup(snapshot, serverKey) {
+// Portable backups are compressed, not encrypted. The unkeyed checksum
+// detects accidental damage only; it does not authenticate a file's origin.
+export async function encodeFullBackup(snapshot) {
   const json = Buffer.from(JSON.stringify(snapshot));
   if (json.length > expandedLimit) throw failure(413, 'حجم اطلاعات برای ساخت فایل پشتیبان این صفحه بیش از حد است.');
   const compressed = await compress(json);
   if (compressed.length + fileOverhead > fullBackupFileLimit) {
     throw failure(413, 'حجم فایل پشتیبان از ۳۰ مگابایت بیشتر است.');
   }
-  const salt = randomBytes(saltLength);
-  const iv = randomBytes(ivLength);
-  const key = deriveKey(serverKey, salt);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  cipher.setAAD(header);
-  const ciphertext = Buffer.concat([cipher.update(compressed), cipher.final()]);
-  return Buffer.concat([header, salt, iv, cipher.getAuthTag(), ciphertext]);
+  const checksum = createHash('sha256').update(compressed).digest();
+  return Buffer.concat([header, checksum, compressed]);
 }
 
-export async function decodeFullBackup(file, serverKey) {
-  if (file.subarray(0, header.length).equals(Buffer.from('CHECKBOT1'))) {
-    throw failure(400, 'این فایل متعلق به نسخهٔ قدیمیِ بک‌آپ با رمز دستی است و در این نسخه قابل بازیابی نیست.');
+export async function decodeFullBackup(file) {
+  const prefix = file.subarray(0, header.length).toString('ascii');
+  if (prefix === 'CHECKBOT1' || prefix === 'CHECKBOT2') {
+    throw failure(400, 'این فایل متعلق به نسخهٔ قدیمی رمزگذاری‌شده است. برای بازیابی به نسخهٔ قبلی برنامه نیاز دارید.');
   }
-  if (file.length <= fileOverhead || !file.subarray(0, header.length).equals(header)) throw invalidBackup();
-  const saltEnd = header.length + saltLength;
-  const ivEnd = saltEnd + ivLength;
-  const key = deriveKey(serverKey, file.subarray(header.length, saltEnd));
-  const decipher = createDecipheriv('aes-256-gcm', key, file.subarray(saltEnd, ivEnd));
-  decipher.setAAD(header);
-  decipher.setAuthTag(file.subarray(ivEnd, fileOverhead));
-  let compressed;
-  try {
-    compressed = Buffer.concat([decipher.update(file.subarray(fileOverhead)), decipher.final()]);
-  } catch {
-    throw failure(400, 'فایل آسیب دیده است یا با کلید پشتیبان این سرور سازگار نیست.');
-  }
+  if (file.length <= fileOverhead || file.length > fullBackupFileLimit || !file.subarray(0, header.length).equals(header)) throw invalidBackup();
+  const compressed = file.subarray(fileOverhead);
+  const checksum = createHash('sha256').update(compressed).digest();
+  if (!checksum.equals(file.subarray(header.length, fileOverhead))) throw invalidBackup();
   try {
     return JSON.parse((await decompress(compressed, { maxOutputLength: expandedLimit })).toString('utf8'));
   } catch {

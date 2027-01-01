@@ -75,8 +75,8 @@ export const sectionGuides = {
     step('#appearance-settings fieldset.text-size', 'اندازه فونت', 'فونت را کوچک، متوسط یا بزرگ کنید تا اطلاعات راحت‌تر خوانده شوند.'),
   ] },
   'system-backup': { label: 'بک‌آپ و بازیابی', path: '/settings/system-backup', roles: ['admin','superadmin'], steps: [
-    step('#system-backup-export-form button[type="submit"]', 'دانلود فایل پشتیبان', 'با یک کلیک فایل رمزگذاری‌شده را دانلود کنید؛ نیاز به وارد کردن رمز نیست.'),
-    step('#system-backup-restore-form input[name="backup"]', 'بازیابی فایل پشتیبان', 'فایل پشتیبان را انتخاب کنید؛ نیاز به وارد کردن رمز نیست. قبل از بازیابی توضیحات همان صفحه را با دقت بخوانید و مطمئن شوید فایل صحیح است.'),
+    step('#system-backup-export-form button[type="submit"]', 'دانلود فایل پشتیبان', 'با یک کلیک فایل پشتیبان را دانلود کنید. فایل رمزگذاری نشده است؛ آن را در محل امن نگهداری کنید.'),
+    step('#system-backup-restore-form input[name="backup"]', 'بازیابی فایل پشتیبان', 'فایل پشتیبان مورداعتماد خودتان را انتخاب کنید؛ نیاز به رمز یا کلید نیست. قبل از بازیابی توضیحات همان صفحه را با دقت بخوانید و مطمئن شوید فایل صحیح است.'),
   ] },
 };
 
